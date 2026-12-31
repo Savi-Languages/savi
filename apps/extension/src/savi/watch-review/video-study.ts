@@ -5,6 +5,8 @@ export type StudyStatus =
     | 'learning'
     | 'known'
     | 'offline'
+    | 'superseded'
+    | 'conflict'
     | 'changed'
     | 'signed-out'
     | 'denied'
@@ -42,6 +44,8 @@ const states: Record<StudyStatus, string> = {
     blocked: 'Review could not start. Check the daily limit and saved item in Soak.',
     'already-known': 'Already known. Return this word to learning in Soak to start review.',
     offline: 'Could not confirm. Reconnect and retry the same action.',
+    superseded: 'This item changed in Soak. Choose the action again to confirm.',
+    conflict: 'A different selection is already stored for this line. Check it in Soak.',
     changed: 'Account, language or video changed. Reopen the subtitle.',
     'signed-out': 'Sign in to Soak and reopen this subtitle.',
     denied: 'Study is unavailable for this source or account.',
@@ -99,7 +103,7 @@ export function studyControls(study: VideoStudy, word?: { text: string; lemma: s
     const ids = new Map<string, string>();
     const completed = new Map<string, StudyStatus>();
     const buttons = new Map<StudyAction, HTMLButtonElement>();
-    const key = (action: StudyAction) => JSON.stringify([focus, action]);
+    const key = (action: StudyAction) => JSON.stringify([focus, meaning, phrase, action]);
     const confirmations = () => {
         const saved = completed.get(key('save_bookmark'));
         const progress = completed.get(key('already_known')) ?? completed.get(key('admit'));
@@ -164,6 +168,16 @@ export function studyControls(study: VideoStudy, word?: { text: string; lemma: s
                 const attempt = ids.get(id) ?? crypto.randomUUID();
                 ids.set(id, attempt);
                 const result = await study.apply(focus, meaning, phrase, action, attempt);
+                // A replay can confirm a newer decision. Only a fresh click may replace it.
+                if (result === 'superseded') {
+                    ids.delete(id);
+                    if (action !== 'save_bookmark') {
+                        completed.delete(key('admit'));
+                        completed.delete(key('already_known'));
+                        ids.delete(key('admit'));
+                        ids.delete(key('already_known'));
+                    }
+                }
                 if (result === 'offline' || result === 'unavailable') noteProblem('save');
                 if (result === 'signed-out') noteProblem('connection');
                 status.textContent = states[result];

@@ -195,3 +195,109 @@ test('requires the requested state to confirm each action', async () => {
     request.mockResolvedValueOnce({ ...row, feedback: 'already_known' });
     expect(await submit()).toBe('already-known');
 });
+
+test('a later removal survives replay and a fresh save gets a new ID', async () => {
+    const fresh = '5a880149-9f92-4546-99a3-251c19adb813';
+    const nextId = jest.fn().mockReturnValueOnce(message.actionId).mockReturnValue(fresh);
+    Object.defineProperty(crypto, 'randomUUID', { configurable: true, value: nextId });
+    const apply = jest
+        .fn()
+        .mockResolvedValueOnce('offline')
+        .mockResolvedValueOnce('superseded')
+        .mockResolvedValue('saved');
+    const node = studyControls({ cue, apply }, { text: '雨', lemma: '雨', meaning: 'rain' });
+    const save = node.querySelector('button')!;
+    save.click();
+    await Promise.resolve();
+    save.click();
+    await Promise.resolve();
+    expect(node.textContent).toContain('changed in Soak');
+    expect(node.textContent).not.toContain('Saved to Soak');
+    expect(save.disabled).toBe(false);
+    save.click();
+    await Promise.resolve();
+    expect(apply.mock.calls.map((args) => args[4])).toEqual([message.actionId, message.actionId, fresh]);
+    expect(save.disabled).toBe(true);
+});
+
+test('a replay of a removed bookmark is not a failed lookup', async () => {
+    request.mockReset().mockResolvedValue({ ...row, kind: 'bookmark' });
+    expect(await submit({ action: 'save_bookmark' })).toBe('superseded');
+    expect(request).toHaveBeenCalledTimes(2);
+    request.mockReset().mockResolvedValueOnce(row).mockResolvedValueOnce({ id: 'other', bookmarked: false });
+    expect(await submit({ action: 'save_bookmark' })).toBe('unavailable');
+});
+
+test.each([
+    { phrase: true, meaning: 'rain' },
+    { phrase: false, meaning: 'rainfall' },
+])('never acknowledges an incompatible pending selection %p', async (selection) => {
+    const saved = { ...row, kind: 'bookmark', meaning: 'rain', reason: 'Saved while watching', bookmarked: true };
+    request.mockReset().mockResolvedValue(saved);
+    const action = 'save_bookmark';
+    const same = submit({ action });
+    const other = submit({ action, ...selection });
+    expect(await Promise.all([same, other])).toEqual(['saved', 'conflict']);
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(request.mock.calls.every((call) => call[1] === 'POST')).toBe(true);
+});
+
+test('a missing gloss permits a match but an unrelated gloss cannot be admitted', async () => {
+    const item = { ...row, meaning: 'rain', state: 'scheduled' };
+    request.mockReset().mockResolvedValue(item);
+    expect(await submit({ meaning: '' })).toBe('learning');
+    expect(await submit({ meaning: 'a different sense' })).toBe('conflict');
+    expect(request).toHaveBeenCalledTimes(2);
+});
+
+test.each([
+    ['save_bookmark', { state: 'scheduled', bookmarked: false }],
+    ['admit', { state: 'scheduled', dismissed: true }],
+    ['already_known', { state: 'candidate', feedback: null }],
+] as const)('a confirmed later change also ends the old %s attempt', async (action, change) => {
+    request
+        .mockReset()
+        .mockResolvedValueOnce(row)
+        .mockResolvedValue({ ...row, kind: 'bookmark', ...change });
+    expect(await submit({ action })).toBe('superseded');
+});
+
+test('a phrase with a missing gloss still matches a previously saved phrase', async () => {
+    request.mockReset().mockResolvedValue({ ...row, kind: 'bookmark', reason: 'Saved phrase', bookmarked: true });
+    expect(await submit({ action: 'save_bookmark', phrase: true, meaning: '' })).toBe('saved');
+    expect(request).toHaveBeenCalledTimes(1);
+});
+
+test.each(['admit', 'already_known'] as const)('never applies %s to another selection type', async (action) => {
+    const phrase = { ...row, kind: 'bookmark', reason: 'Saved phrase', bookmarked: true };
+    request.mockReset().mockResolvedValue(phrase);
+    expect(await submit({ action })).toBe('conflict');
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(request.mock.calls[0][1]).toBe('POST');
+});
+
+test('a superseded decision clears stale progress for only that selection', async () => {
+    const apply = jest
+        .fn()
+        .mockResolvedValueOnce('saved')
+        .mockResolvedValueOnce('learning')
+        .mockResolvedValueOnce('offline')
+        .mockResolvedValueOnce('superseded');
+    const node = studyControls({ cue, apply }, { text: '雨', lemma: '雨', meaning: 'rain' });
+    const [save, learn, known] = Array.from(node.querySelectorAll('button'));
+    for (const button of [save, learn, known, known]) {
+        button.click();
+        await Promise.resolve();
+    }
+    expect(node.textContent).toContain('changed in Soak');
+    const field = node.querySelector('textarea')!;
+    field.setSelectionRange(2, field.value.length);
+    field.dispatchEvent(new Event('select'));
+    field.setSelectionRange(0, 1);
+    field.dispatchEvent(new Event('select'));
+    expect(node.textContent).not.toContain('In Soak review.');
+    expect(learn.disabled).toBe(false);
+    expect(known.disabled).toBe(false);
+    expect(save.disabled).toBe(true);
+    expect(node.textContent).toContain('Saved to Soak.');
+});

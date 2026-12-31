@@ -40,6 +40,8 @@ export function studySubtitle(
         item.lineEndMs,
         item.lineText,
         focus,
+        meaning,
+        request.phrase,
         action,
     ]);
     const pending = active.get(key);
@@ -73,6 +75,13 @@ export function studySubtitle(
             row.focus !== focus
         )
             return 'unavailable';
+        // Older captures can have no gloss. Two explicit senses on the same
+        // cue must not silently change one another's study decisions.
+        const gloss = typeof row.meaning === 'string' ? row.meaning.trim() : '';
+        if (gloss && meaning.trim() && gloss !== meaning.trim()) return 'conflict';
+        if (row.kind === 'bookmark' && !/\s/u.test(focus.trim())) {
+            if ((row.reason === 'Saved phrase') !== request.phrase) return 'conflict';
+        }
         if (action === 'save_bookmark' && row.bookmarked === true) return 'saved';
         if (row.feedback === 'already_known') {
             if (action === 'already_known') return 'known';
@@ -88,10 +97,18 @@ export function studySubtitle(
         });
         await cloud.check();
         if (result?.id !== row.id) return 'unavailable';
-        if (action === 'save_bookmark') return result.bookmarked === true ? 'saved' : 'unavailable';
-        if (result.feedback === 'already_known') return action === 'already_known' ? 'known' : 'already-known';
-        if (action === 'admit' && result.state === 'scheduled' && !result.dismissed) return 'learning';
-        return 'unavailable';
+        if (action === 'save_bookmark') {
+            if (result.bookmarked === true) return 'saved';
+            if (result.bookmarked !== false) return 'unavailable';
+        } else {
+            if (result.feedback === 'already_known') return action === 'already_known' ? 'known' : 'already-known';
+            if (action === 'admit' && result.state === 'scheduled' && !result.dismissed) return 'learning';
+        }
+        // Replaying an accepted action returns the current row. A newer
+        // edit wins. Do not treat a partial response as a confirmed edit.
+        return result.kind && result.state && result.focus === focus && result.episodeId === item.episodeId
+            ? 'superseded'
+            : 'unavailable';
     }
     const task = write()
         .catch(async (error): Promise<StudyStatus> => {
