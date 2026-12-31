@@ -6,7 +6,7 @@ import { useHistorySource } from "../lib/useHistorySources";
 import { historyGroups, sourceType } from "../lib/wordHistory";
 import VocabularyTimeline from "./VocabularyTimeline";
 import type { WatchReviewItem } from "../lib/watchReview";
-import { scheduled, sourceKey } from "../lib/studyProgress";
+import { savedStatusIndex, type SavedStatus } from "./savedStudyStatus";
 import type { WordListRow } from "../lib/types";
 import { navigate } from "../lib/navigation";
 import { speak } from "../lib/speech";
@@ -17,6 +17,7 @@ import "../coast/encounter.css";
 
 export default function EncounterHistory({
   selected,
+  status,
   verified,
   remove,
   lang,
@@ -26,6 +27,7 @@ export default function EncounterHistory({
   close,
 }: {
   selected: WatchReviewItem;
+  status?: SavedStatus;
   verified?: boolean;
   remove?: (item: WatchReviewItem) => Promise<void>;
   items: WatchReviewItem[];
@@ -76,16 +78,8 @@ export default function EncounterHistory({
   }, [lang, term]);
   const groups = historyGroups(items, term, selected.lang);
   const lines = groups.flat();
-  // The displayed bookmark may have a separate review row for this cue.
-  const source = sourceKey(selected);
-  const targets = [selected, ...items].filter(
-    (row) => row.learningKind !== "listening" && sourceKey(row) === source,
-  );
-  const savedStatus = targets.some((row) => row.feedback === "already_known")
-    ? "Known"
-    : targets.some(scheduled)
-      ? "Learning"
-      : "Saved";
+  const savedStatus =
+    status ?? savedStatusIndex([selected, ...items])(selected);
   return (
     <ReadingDialog sheet title="Encounter history" onClose={close}>
       <div className="encounter">
@@ -107,11 +101,12 @@ export default function EncounterHistory({
               </>
             ),
             ...(word && { Encounters: word.exposures }),
-            "Study status": word
-              ? { known: "Known", word_box: "Learning", new: "Seen once" }[
-                  word.bucket
-                ]
-              : savedStatus,
+            "Study status":
+              savedStatus === "Saved" && word
+                ? { known: "Known", word_box: "Learning", new: "Seen once" }[
+                    word.bucket
+                  ]
+                : savedStatus,
           }}
         />
         <h3>In your library</h3>

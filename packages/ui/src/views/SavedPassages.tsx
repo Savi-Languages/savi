@@ -7,6 +7,7 @@ import {
   readingAccountScope,
 } from "../lib/readingRepository";
 import { useSavedItems } from "./useSavedItems";
+import { useSavedStudyStatus, type SavedStatus } from "./savedStudyStatus";
 import { sourceKey } from "../lib/studyProgress";
 import { searchKey } from "../lib/transcriptSearch";
 import Picker from "./Picker";
@@ -195,6 +196,7 @@ function SavedLibrary({ lang }: { lang: string }) {
     return () => window.removeEventListener("popstate", restore);
   }, [selection, remember]);
   const { items, failed, setRetry, remove } = useSavedItems(lang, true);
+  const statusFor = useSavedStudyStatus(items);
   const selected = items?.find((item) => item.id === selectedId);
   function close() {
     remember(undefined);
@@ -219,11 +221,10 @@ function SavedLibrary({ lang }: { lang: string }) {
       groups?.flatMap((group) => {
         const item = group.find((i) => i.kind === "bookmark") ?? group[0];
         if (category(item) !== tab) return [];
-        if (
-          filter === "scheduled" &&
-          !group.some((i) => i.state === "scheduled")
-        )
-          return [];
+        const status = statusFor(item);
+        if (filter === "scheduled" && status !== "Learning") return [];
+        if (filter === "known" && status !== "Known") return [];
+        if (filter === "bookmark" && status !== "Saved") return [];
         const direct =
           !query ||
           group.some((i) =>
@@ -238,7 +239,7 @@ function SavedLibrary({ lang }: { lang: string }) {
             );
         return direct || sources.length ? [{ item, direct, sources }] : [];
       }),
-    [groups, tab, filter, query],
+    [groups, tab, filter, query, statusFor],
   );
   const checks = useMemo(() => {
     const verify = new Set<WatchReviewItem>();
@@ -304,6 +305,7 @@ function SavedLibrary({ lang }: { lang: string }) {
                   ["", "All statuses"],
                   ["bookmark", "Saved"],
                   ["scheduled", "Learning"],
+                  ["known", "Known"],
                 ]}
               />
             </div>
@@ -343,6 +345,7 @@ function SavedLibrary({ lang }: { lang: string }) {
           lang={lang}
           items={items}
           selected={selected}
+          status={statusFor(selected)}
           openRoute={(route) => {
             // Only a handle enters browser history. Resolve the ID against
             // the current account's saved items when the learner comes back.
@@ -374,6 +377,7 @@ function SavedLibrary({ lang }: { lang: string }) {
 export function SavedDetail({
   items,
   selected,
+  status,
   lang,
   onClose,
   openRoute = navigate,
@@ -383,6 +387,7 @@ export function SavedDetail({
   remove?: (item: WatchReviewItem) => Promise<void>;
   items?: WatchReviewItem[];
   selected: WatchReviewItem;
+  status?: SavedStatus;
   lang: string;
   onClose: () => void;
 }) {
@@ -392,6 +397,7 @@ export function SavedDetail({
     return (
       <EncounterHistory
         selected={selected}
+        status={status}
         verified={verified}
         lang={lang}
         items={items ?? [selected]}

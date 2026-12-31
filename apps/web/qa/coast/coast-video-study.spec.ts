@@ -43,6 +43,20 @@ test("video saves retain the exact cue and study state offline", async ({
       .getByRole("button", { name: "Close Encounter history" })
       .click();
   }
+  for (const [state, word] of [
+    ["Learning", "同じ"],
+    ["Known", "一度"],
+    ["Saved", "言葉"],
+    ["All statuses", ""],
+  ]) {
+    await page.getByRole("button", { name: /^Saved status,/ }).click();
+    const chooser = page.getByRole("dialog", { name: "Saved status" });
+    await chooser.getByRole("button", { name: state, exact: true }).click();
+    await expect(saved).toHaveCount(word ? 1 : 3);
+    if (word) await expect(saved).toContainText(word);
+    if (state === "Known")
+      await page.screenshot({ path: info.outputPath("filtered-known.png") });
+  }
   expect(
     await page.evaluate(() => sessionStorage.getItem("qa.bookmark-writes")),
   ).toBeNull();
