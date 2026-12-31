@@ -209,9 +209,12 @@ dialog.reading-dialog.coast-dialog
 }
 .decisions dl {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 12px;
 }
 .decisions :is(dt, dd) {
+  overflow-wrap: anywhere;
+  margin-inline: 0;
   padding: 12px 0;
   border-bottom: 1px solid var(--coast-line);
 }

@@ -2,7 +2,8 @@ import { studyProgress } from "../lib/studyProgress";
 import LoadMore from "./LoadMore";
 import type { DiscoveryStatus } from "../lib/episodeDiscovery";
 import SubtitleContext from "./SubtitleContext";
-import { Fragment, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import DecisionEvidence, { type Assessment } from "./DecisionEvidence";
 import { api } from "../lib/instances";
 import { guardAccount, optionalAccountSubject } from "../lib/accountSubject";
 import { useStudyAccountRevision } from "../lib/studyAccountRevision";
@@ -11,29 +12,6 @@ import { watchReviewRequest, type WatchReviewItem } from "../lib/watchReview";
 import ReadingDialog from "./ReadingDialog";
 import Icon from "./Icon";
 
-interface Assessment {
-  id: string;
-  lang: string;
-  status: string;
-  lineText: string;
-  reason: string;
-  show?: string;
-  model?: string;
-  checkedAtMs: number;
-  evidence?: {
-    lemma: string;
-    surface: string;
-    status: string;
-    priorExposureDays: number;
-    reviews: number;
-  }[];
-  pick?: {
-    focus: string;
-    meaning: string;
-    quote?: string;
-    targetLemmas?: string[];
-  } | null;
-}
 type Row = { event?: Assessment; item?: WatchReviewItem };
 function excerpt(line: string, quote?: string) {
   if (!quote?.trim()) return;
@@ -271,7 +249,7 @@ function DecisionList({
           ? targets.includes(e.lemma)
           : e.lemma === focus || e.surface === focus;
       }) ?? [];
-    const start = item?.lineStartMs;
+    const reason = item?.reason?.trim() || event?.reason?.trim();
     return (
       <>
         <div className="decision-state">
@@ -282,52 +260,15 @@ function DecisionList({
         </div>
         <strong lang={lang}>{focus}</strong>
         <small>{item?.meaning || event?.pick?.meaning}</small>
-        <p>{item?.reason || event?.reason}</p>
+        <p>{reason || "Decision reason unavailable."}</p>
         <SubtitleContext line={line} lang={lang} focus={quote || focus} />
         {full ? (
-          <>
-            <h3>Learning evidence</h3>
-            <dl>
-              {(item?.episodeTitle || event?.show) && (
-                <>
-                  <dt>Episode</dt>
-                  <dd>{item?.episodeTitle || event?.show}</dd>
-                </>
-              )}
-              {start != null && item?.textTiming !== "untimed" && (
-                <>
-                  <dt>Spoken at</dt>
-                  <dd>
-                    {String(Math.floor(start / 60000)).padStart(2, "0")}:
-                    {String(Math.floor(start / 1000) % 60).padStart(2, "0")}
-                  </dd>
-                </>
-              )}
-              {evidence.map((evidence, i) => (
-                <Fragment key={i}>
-                  <dt>Word</dt>
-                  <dd lang={lang}>{evidence.lemma}</dd>
-                  <dt>Prior exposure days</dt>
-                  <dd>{evidence.priorExposureDays}</dd>
-                  <dt>Reviews</dt>
-                  <dd>{evidence.reviews}</dd>
-                  <dt>Soak vocabulary</dt>
-                  <dd>{evidence.status}</dd>
-                </Fragment>
-              ))}
-              {event?.model && (
-                <>
-                  <dt>Model</dt>
-                  <dd>{event.model}</dd>
-                </>
-              )}
-            </dl>
-            {!evidence.length && (
-              <p>
-                No earlier vocabulary evidence was recorded for this suggestion.
-              </p>
-            )}
-          </>
+          <DecisionEvidence
+            item={item}
+            event={event}
+            evidence={evidence}
+            lang={lang}
+          />
         ) : (
           <button className="decision-why" onClick={() => select(row)}>
             Why this word? <Icon name="chevronRight" size={15} />
