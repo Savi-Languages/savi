@@ -1,6 +1,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { createTheme, ThemeProvider } from '@mui/material/styles';
+import Tooltip from '@mui/material/Tooltip';
 import SettingsNumberField from './SettingsNumberField';
 import SettingsSwitch from './SettingsSwitch';
 import SubtitleTrackSelector from './SubtitleTrackSelector';
@@ -85,6 +86,27 @@ it('keeps incomplete screenshot delays local and restores the saved delay on blu
     expect(save).toHaveBeenCalledWith(-100);
     await act(async () => root.render(<Delay delay={300} />));
     expect(input.value).toBe('300');
+});
+
+it('opens the subtitle blur help when hovering over the switch label', async () => {
+    const save = jest.fn();
+    await act(async () =>
+        root.render(
+            <ThemeProvider theme={createTheme()}>
+                <Tooltip title="Blur subtitles until revealed" enterDelay={0}>
+                    <SettingsSwitch label="Subtitle blur" checked={false} onChange={save} />
+                </Tooltip>
+            </ThemeProvider>
+        )
+    );
+    const label = container.querySelector('label')!;
+    // Popper checks for a visible anchor. jsdom has no layout.
+    label.getBoundingClientRect = () => new DOMRect(10, 10, 160, 40);
+    await act(async () => {
+        label.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    });
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('Blur subtitles until revealed');
+    expect(save).not.toHaveBeenCalled();
 });
 
 it('links the switch label to its control and honors disabled settings', async () => {
