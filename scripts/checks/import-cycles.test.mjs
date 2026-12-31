@@ -56,6 +56,18 @@ test("ignores erased dependencies, lazy loads and declarations", () => {
   assert.deepEqual(issues, []);
 });
 
+test("verbatim web modules preserve inline type dependencies", () => {
+  for (const keyword of ["import", "export"]) {
+    const scan = (code) =>
+      check({
+        "apps/web/src/a.ts": keyword + " " + code + ' from "./b";',
+        "apps/web/src/b.ts": 'import "./a";',
+      });
+    assert.deepEqual(scan("type { T }"), []);
+    assert.match(scan("{ type T }")[0], /Circular import/);
+  }
+});
+
 test("keeps value bindings and extension aliases in the graph", () => {
   const issues = check({
     "apps/extension/src/lib/a.ts": [

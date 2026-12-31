@@ -1,13 +1,18 @@
 import { posix } from "node:path";
 import { cycleEdges } from "./import-cycle-baseline.mjs";
 
+const verbatim = (file) => file.startsWith("apps/web/");
+
 function collect(ts, source, node, spec) {
   if (ts.isImportTypeNode(node) || node.isTypeOnly) return;
   if (ts.isCallExpression(node) && !ts.isIdentifier(node.expression)) return;
   const clause = node.importClause;
   if (clause?.isTypeOnly) return;
   const bindings = clause?.namedBindings ?? node.exportClause;
+  // With verbatimModuleSyntax, inline types still leave a runtime
+  // dependency such as import {} from "./b". Whole type clauses vanish.
   if (
+    !verbatim(source.file) &&
     !clause?.name &&
     bindings?.elements?.length &&
     bindings.elements.every((part) => part.isTypeOnly)
@@ -37,7 +42,7 @@ function emittedImports(ts, { file, text }) {
       target: ts.ScriptTarget.Latest,
       module: ts.ModuleKind.ESNext,
       jsx: ts.JsxEmit.Preserve,
-      verbatimModuleSyntax: file.startsWith("apps/web/"),
+      verbatimModuleSyntax: verbatim(file),
     },
     transformers: { after: [() => inspect] },
   });
