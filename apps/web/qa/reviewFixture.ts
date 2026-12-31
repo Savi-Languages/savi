@@ -80,7 +80,9 @@ export async function createReviewQaFixture() {
         ...base,
         id: "hover-mirror",
         show: "海辺の手紙",
-        episodeTitle: "夕暮れの灯台",
+        episodeTitle:
+          "夕暮れの灯台 · Reflections on a quiet evening by the sea " +
+          "and the letters we found at the lighthouse",
         lineText: "そこから見える海は、まるで銀色の鏡のようだった。",
         focus: "鏡",
         meaning: "かがみ · mirror",

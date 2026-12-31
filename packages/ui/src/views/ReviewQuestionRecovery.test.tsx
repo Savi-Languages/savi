@@ -1,5 +1,11 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import ReviewCardDetails from "./ReviewCardDetails";
 import ReviewDetailsSheet from "./ReviewDetailsSheet";
@@ -88,6 +94,35 @@ it("uses a subtitle in a language without rich details", async () => {
     context: "Hay lluvia.",
   });
   expect(mocks.load).not.toHaveBeenCalled();
+  expect(mocks.review).not.toHaveBeenCalled();
+});
+
+it("keeps draft and focus while dictionary details arrive", async () => {
+  let finish!: () => void;
+  mocks.load.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = () =>
+          resolve({
+            html: '<div class="reading">あめ</div>',
+            media: {},
+            source: "savi",
+            enriched: false,
+          });
+      }),
+  );
+  render(episode());
+  fireEvent.click(button("Card details"));
+  ask();
+  const field = screen.getByRole("textbox") as HTMLTextAreaElement;
+  field.focus();
+  fireEvent.change(field, { target: { value: "Why here?" } });
+  await act(async () => finish());
+  expect(screen.getAllByText("あめ").length).toBeGreaterThan(0);
+  expect(screen.getByRole("textbox")).toBe(field);
+  expect(document.activeElement).toBe(field);
+  expect(field.value).toBe("Why here?");
+  expect(mocks.answer).not.toHaveBeenCalled();
   expect(mocks.review).not.toHaveBeenCalled();
 });
 

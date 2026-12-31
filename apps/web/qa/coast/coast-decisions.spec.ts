@@ -61,6 +61,51 @@ test("subtitle options persist writes and undo failed changes", async ({
   await expect(limit).toHaveValue("5");
 });
 
+test("inspect evidence without admitting a word", async ({ page }, info) => {
+  await page.addInitScript(
+    (dark) => localStorage.setItem("soak.appearance", dark ? "dark" : "light"),
+    ["desktop", "iphone-webkit", "tablet"].includes(info.project.name),
+  );
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto(url);
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  for (const name of [
+    "Review options",
+    "Words from subtitles",
+    "AI activity and decisions",
+  ]) {
+    await button(name).first().click();
+  }
+  const list = page.getByRole("dialog", { name: "Subtitle decisions" });
+  const choose = (name: string) =>
+    list.getByRole("button", { name, exact: true });
+  await choose("Dismissed").click();
+  await expect(list.getByText("No matching subtitle decisions.")).toBeVisible();
+  await choose("Accepted").click();
+  const inspect = choose("Why this word?");
+  await inspect.press("Enter");
+  const detail = page.getByRole("dialog", { name: "Why this word?" });
+  await expect(detail.getByText("海辺の手紙")).toBeVisible();
+  await expect(detail.getByText(/Reflections on a quiet/)).toBeVisible();
+  await expect(detail.getByText(/2026/)).toBeVisible();
+  await expect(detail.locator("dd").filter({ hasText: /^0$/ })).toHaveCount(2);
+  await expect(detail.getByRole("button", { name: "Accept" })).toHaveCount(0);
+  const fits = await detail
+    .locator("dl")
+    .evaluate((dl) => dl.scrollWidth <= dl.clientWidth + 1);
+  expect(fits).toBe(true);
+  await page.screenshot({ path: info.outputPath("review-evidence.png") });
+  await page.keyboard.press("Escape");
+  await expect(detail).toHaveCount(0);
+  await expect(inspect).toBeFocused();
+  await expect(choose("Accepted")).toHaveAttribute("aria-pressed", "true");
+  await choose("Pending").click();
+  await expect(list.locator("article")).toHaveCount(1);
+  await expect(list.locator("article strong")).toHaveText("潮");
+  await expect(choose("Accept")).toBeVisible();
+});
+
 for (const rating of ["Accept", "Dismiss"]) {
   test(
     rating + " a candidate from its evidence and verify its status",

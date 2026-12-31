@@ -146,7 +146,7 @@ export function serveReviewCollection(
         aiDecisions: decisionPreview
           ? fixture.items.map((item, index) => ({
               ...item,
-              checkedAtMs: 100 - index,
+              checkedAtMs: Date.UTC(2026, 5, 12, 12) - index,
               status: "saved",
               evidence: [
                 {
