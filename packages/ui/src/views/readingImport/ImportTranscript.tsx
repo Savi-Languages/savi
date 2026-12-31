@@ -21,7 +21,23 @@ export function ImportTranscript({
   const clips = useRef<PreviewHandle>(null);
   const [playingRow, setPlayingRow] = useState<number | null>(null);
   return (
-    <section className="coast-transcript" aria-label="Transcript preview">
+    <section
+      className="coast-transcript"
+      aria-label="Transcript preview"
+      onMouseDown={(event) => {
+        // Listen while typing without dismissing the keyboard or changing
+        // the selection. Cancelling pointerdown can swallow WebKit taps.
+        const field = event.currentTarget.ownerDocument.activeElement;
+        if (
+          event.button === 0 &&
+          field instanceof HTMLTextAreaElement &&
+          event.currentTarget.contains(field) &&
+          event.target instanceof Element &&
+          event.target.closest("button")
+        )
+          event.preventDefault();
+      }}
+    >
       <p>
         {title || document.title} · {count}{" "}
         {count === 1 ? "passage" : "passages"}
@@ -61,9 +77,7 @@ export function ImportTranscript({
                 clips.current?.passage({
                   row: index + 1,
                   start: sentence.startMs!,
-                  end:
-                    sentence.endMs ??
-                    document.sentences[index + 1]?.startMs,
+                  end: sentence.endMs ?? document.sentences[index + 1]?.startMs,
                 })
               }
             >

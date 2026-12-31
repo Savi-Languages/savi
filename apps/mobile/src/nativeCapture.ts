@@ -27,6 +27,27 @@ export const capture = registerPlugin<{
   audio(input: { owner: string; id: string }): Promise<{ url: string }>;
   remove(input: { owner: string; id: string }): Promise<void>;
 }>("SaviCapture");
+
+export class SilentRecording extends Error {
+  constructor() {
+    super("No audible audio. Check playback or try another source.");
+  }
+}
+
+// An interrupted writer can skip the native RMS check. Use the same
+// threshold on the validated mono PCM, including any recovered samples.
+function audible(wav: DataView) {
+  const count = (wav.byteLength - 44) / 2;
+  const minimumEnergy = count * (32768 * 0.0001) ** 2;
+  let energy = 0;
+  for (let i = 44; i < wav.byteLength; i += 2) {
+    const sample = wav.getInt16(i, true);
+    energy += sample * sample;
+    if (energy >= minimumEnergy) return true;
+  }
+  return false;
+}
+
 /** Copy only an explicitly chosen, finalized, bounded private recording. */
 export async function captureFile(
   owner: string,
@@ -79,6 +100,8 @@ export async function captureFile(
     header.setUint32(4, payload + 36, true);
     header.setUint32(40, payload, true);
   }
+  if ((state === "interrupted" || state === "error") && !audible(header))
+    throw new SilentRecording();
   return new File(
     [bytes],
     partNumber

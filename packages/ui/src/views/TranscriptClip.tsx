@@ -7,6 +7,10 @@ import {
 } from "react";
 import "../coast/recording-preview.css";
 
+const unsupported =
+  "This device cannot play this audio format. Try another file or device.";
+const MEDIA_ERR_SRC_NOT_SUPPORTED = 4;
+
 export interface Excerpt {
   row: number;
   start: number;
@@ -26,6 +30,7 @@ export const RecordingPreview = forwardRef<
   const audio = useRef<HTMLAudioElement>(null);
   const [clip, setClip] = useState<Excerpt | null>(null);
   const request = useRef(0);
+  const pausedSeek = useRef<number | null>(null);
   const [playing, setPlaying] = useState(false);
   const [problem, setProblem] = useState("");
   const [position, setPosition] = useState(0);
@@ -33,6 +38,7 @@ export const RecordingPreview = forwardRef<
 
   useEffect(() => {
     const el = audio.current!;
+    pausedSeek.current = null;
     setPosition(0);
     setLength(0);
     setPlaying(false);
@@ -60,6 +66,9 @@ export const RecordingPreview = forwardRef<
   function seek(seconds: number) {
     const element = audio.current;
     if (!element) return;
+    // A decoder may report the nearest frame on a paused seek. Keep the
+    // user's edit point for the next arrow key and for resuming playback.
+    pausedSeek.current = element.paused ? seconds : null;
     element.currentTime = seconds;
     setPosition(seconds);
   }
@@ -76,6 +85,7 @@ export const RecordingPreview = forwardRef<
   function update() {
     const element = audio.current;
     if (!element) return;
+    if (element.paused && pausedSeek.current !== null) return;
     const end = clip?.end;
     if (end !== undefined && element.currentTime * 1000 >= end) {
       stop();
@@ -110,15 +120,21 @@ export const RecordingPreview = forwardRef<
     if (!same) pause();
     setClip(which);
     setProblem("");
-    if (!same || element.currentTime < start || element.currentTime >= end)
-      seek(start);
+    const resume = pausedSeek.current ?? element.currentTime;
+    if (!same || resume < start || resume >= end) seek(start);
+    else if (element.currentTime !== resume) seek(resume);
+    pausedSeek.current = null;
     const id = ++request.current;
     setPlaying(true);
     onRow?.(which?.row ?? null);
-    void element.play().catch(() => {
+    void element.play().catch((error) => {
       if (id !== request.current) return;
       pause();
-      setProblem("Playback blocked. Press play to retry or reopen the file.");
+      setProblem(
+        error?.name === "NotSupportedError"
+          ? unsupported
+          : "Playback blocked. Press play to retry or reopen the file.",
+      );
     });
   }
 
@@ -155,10 +171,12 @@ export const RecordingPreview = forwardRef<
             onRow?.(null);
           }
         }}
-        onError={() => {
+        onError={(event) => {
           pause();
           setProblem(
-            "Audio unavailable. Reopen the recording or try another file.",
+            event.currentTarget.error?.code === MEDIA_ERR_SRC_NOT_SUPPORTED
+              ? unsupported
+              : "Audio unavailable. Reopen the recording or try another file.",
           );
         }}
       />

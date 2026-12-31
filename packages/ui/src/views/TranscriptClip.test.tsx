@@ -118,6 +118,53 @@ it("rechecks a pending passage once duration is available", () => {
   expect(screen.getByRole("alert").textContent).toMatch(/missing/);
   expect(screen.getByRole("slider").getAttribute("min")).toBe("0");
 });
+it("keeps a paused edit point when the decoder reports a nearby frame", () => {
+  const { passage, press, element } = fixture();
+  passage(2, 2400, 5200);
+  press("Pause preview");
+  const slider = screen.getByRole("slider") as HTMLInputElement;
+  fireEvent.change(slider, { target: { value: "2.41" } });
+  element.currentTime = 2.49;
+  fireEvent.timeUpdate(element);
+  expect(slider.value).toBe("2.41");
+  press("Play preview");
+  expect(element.currentTime).toBe(2.41);
+  element.currentTime = 2.75;
+  fireEvent.timeUpdate(element);
+  expect(slider.value).toBe("2.75");
+  press("Stop preview");
+  element.currentTime = 2.42;
+  fireEvent.timeUpdate(element);
+  expect(slider.value).toBe("2.4");
+  press("Play preview");
+  expect(element.currentTime).toBe(2.4);
+});
+it("resumes an interrupted excerpt at the same position", () => {
+  const { play, press, passage, element, onRow } = fixture();
+  passage(2, 2000, 5000);
+  element.currentTime = 3.25;
+  fireEvent.timeUpdate(element);
+  fireEvent.pause(element);
+  expect(onRow).toHaveBeenLastCalledWith(null);
+  expect(play).toHaveBeenCalledOnce();
+  press("Play preview");
+  expect(play).toHaveBeenCalledTimes(2);
+  expect(element.currentTime).toBeCloseTo(3.25);
+  expect(onRow).toHaveBeenLastCalledWith(2);
+  press("Stop preview");
+  expect(element.currentTime).toBe(2);
+});
+it("distinguishes undecodable audio from a denied play request", async () => {
+  const { play, passage, element, onRow } = fixture();
+  play.mockRejectedValueOnce(new DOMException("Format", "NotSupportedError"));
+  await act(async () => passage());
+  expect(onRow).toHaveBeenLastCalledWith(null);
+  const message = () => screen.getByRole("alert").textContent;
+  expect(message()).toMatch(/cannot play this audio format/);
+  Object.defineProperty(element, "error", { value: { code: 4 } });
+  fireEvent.error(element);
+  expect(message()).toMatch(/cannot play this audio format/);
+});
 it("drops a late rejection and releases the replaced file", async () => {
   const { play, pause, revoke, passage, replace, element } = fixture();
   let deny!: (error: Error) => void;

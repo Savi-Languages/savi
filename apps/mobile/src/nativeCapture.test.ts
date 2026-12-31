@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { wav } from "./nativeCapture.testFixtures";
 const native = vi.hoisted(() => ({ platform: "ios", audio: vi.fn() }));
 vi.mock("@capacitor/core", () => ({
   Capacitor: {
@@ -8,26 +9,6 @@ vi.mock("@capacitor/core", () => ({
   },
   registerPlugin: () => ({ audio: native.audio }),
 }));
-function wav() {
-  const bytes = new Uint8Array(48),
-    v = new DataView(bytes.buffer);
-  for (const [offset, text] of [
-    [0, "RIFF"],
-    [8, "WAVEfmt "],
-    [36, "data"],
-  ] as const)
-    bytes.set(new TextEncoder().encode(text), offset);
-  v.setUint32(4, 40, true);
-  v.setUint32(16, 16, true);
-  v.setUint16(20, 1, true);
-  v.setUint16(22, 1, true);
-  v.setUint32(24, 16000, true);
-  v.setUint32(28, 32000, true);
-  v.setUint16(32, 2, true);
-  v.setUint16(34, 16, true);
-  v.setUint32(40, 4, true);
-  return bytes;
-}
 beforeEach(() => {
   vi.resetModules();
   native.platform = "ios";
@@ -108,6 +89,35 @@ it("recovers the last Android samples in an interrupted part", async () => {
     "no usable audio",
   );
 });
+
+it.each([
+  ["ios", "interrupted", 0],
+  ["android", "interrupted", 0],
+  ["ios", "error", 3],
+  ["android", "error", 3],
+] as const)(
+  "checks recovered %s %s samples for silence",
+  async (platform, state, level) => {
+    native.platform = platform;
+    const bytes = new Uint8Array(32044);
+    bytes.set(wav());
+    const header = new DataView(bytes.buffer);
+    const stale = platform === "android" && state === "interrupted";
+    const size = stale ? 0 : 32000;
+    header.setUint32(4, 36 + size, true);
+    header.setUint32(40, size, true);
+    const samples = new Int16Array(bytes.buffer, 44);
+    samples.fill(level);
+    vi.stubGlobal("fetch", async () => new Response(bytes));
+    const { captureFile } = await import("./nativeCapture");
+    const read = () =>
+      captureFile("qa", "id", new AbortController().signal, 1, state);
+    await expect(read()).rejects.toThrow(/No audible audio/);
+    samples.fill(-4);
+    await expect(read()).resolves.toMatchObject({ size: bytes.length });
+    expect(header.getUint32(40, true)).toBe(size);
+  },
+);
 
 it.each([
   ["inconsistent", 40, 0, 1, 48],

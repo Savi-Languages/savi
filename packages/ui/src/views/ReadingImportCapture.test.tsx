@@ -130,8 +130,8 @@ it("keeps unsaved edits visible after a failed close and retries", async () => {
   await waitFor(() => expect(close).toHaveBeenCalledOnce());
 });
 
-it("can pause during the last draft write before library save", async () => {
-  const { hold, click, add, done, cache } = await savedCapture();
+it("pauses during the final write and publishes once on resume", async () => {
+  const { hold, click, change, add, done, cache } = await savedCapture();
   cache.put.mockResolvedValueOnce(undefined);
   const release = hold();
   click("Save reviewed transcript");
@@ -142,6 +142,12 @@ it("can pause during the last draft write before library save", async () => {
   expect(done).not.toHaveBeenCalled();
   expect(await cache.get()).not.toBeNull();
   await screen.findByText(/Import paused/);
+  change("Resumed correction");
+  click("Save reviewed transcript");
+  await waitFor(() => expect(done).toHaveBeenCalledOnce());
+  expect(add).toHaveBeenCalledOnce();
+  expect(add.mock.calls[0][0].sentences[0].text).toBe("Resumed correction");
+  expect(await cache.get()).toBeNull();
 });
 
 it("waits for corrections before publishing the latest text", async () => {

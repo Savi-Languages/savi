@@ -12,6 +12,7 @@ import {
   capture,
   captureFile,
   capturePlatform,
+  SilentRecording,
   type CaptureEntry,
   type CaptureStatus,
 } from "./nativeCapture";
@@ -26,7 +27,15 @@ const recordingState: Record<CaptureEntry["state"], string> = {
 const time = (ms: number) =>
   `${Math.floor(ms / 60000)}:` +
   `${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`;
-function PartPreview({ owner, item }: { owner: string; item: CaptureEntry }) {
+function PartPreview({
+  owner,
+  item,
+  onSilent,
+}: {
+  owner: string;
+  item: CaptureEntry;
+  onSilent: () => void;
+}) {
   const [file, setFile] = useState<File>();
   const [error, fail] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -47,8 +56,10 @@ function PartPreview({ owner, item }: { owner: string; item: CaptureEntry }) {
         item.state,
       );
       if (!ctrl.signal.aborted) setFile(result);
-    } catch {
-      if (!ctrl.signal.aborted) fail(true);
+    } catch (e) {
+      if (ctrl.signal.aborted) return;
+      if (e instanceof SilentRecording) onSilent();
+      else fail(true);
     } finally {
       if (!ctrl.signal.aborted) setLoading(false);
     }
@@ -78,6 +89,10 @@ export default function NativeCapturePanel({
   const [prompt, setPrompt] = useState(false);
   const [parts, setParts] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
+  const [silent, setSilent] = useState(() => new Set<string>());
+  function markSilent(id: string) {
+    setSilent((ids) => new Set(ids).add(id));
+  }
   const [pending, remove] = useState<CaptureEntry | null>(null);
   const partMs = 600000;
   const ios = capturePlatform === "ios";
@@ -146,8 +161,9 @@ export default function NativeCapturePanel({
       );
       if (!abort.signal.aborted) setReview({ id: entry.id, file });
     } catch (e) {
-      if (!abort.signal.aborted)
-        setError(e instanceof Error ? e.message : String(e));
+      if (abort.signal.aborted) return;
+      if (e instanceof SilentRecording) markSilent(entry.id);
+      else setError(e instanceof Error ? e.message : String(e));
     } finally {
       if (alive.current && controller.current === abort) {
         controller.current = null;
@@ -308,7 +324,10 @@ export default function NativeCapturePanel({
                   )}
                 </div>
                 {!state?.entries.length && <p>No recordings yet.</p>}
-                {state?.entries.slice(0, parts ? undefined : 3).map((entry) => {
+                {state?.entries.slice(0, parts ? undefined : 3).map((item) => {
+                  const entry: CaptureEntry = silent.has(item.id)
+                    ? { ...item, state: "silent" }
+                    : item;
                   const title = new Date(entry.createdAt).toLocaleString();
                   return (
                     <article key={entry.id}>
@@ -347,10 +366,11 @@ export default function NativeCapturePanel({
                                 key={JSON.stringify([owner, entry.id])}
                                 owner={owner}
                                 item={entry}
+                                onSilent={() => markSilent(entry.id)}
                               />
                             )}
                           {entry.state === "silent" && (
-                            <p>
+                            <p role="alert">
                               No audible audio. Check playback or try another
                               source.
                             </p>
@@ -361,10 +381,8 @@ export default function NativeCapturePanel({
                               remains on this device.
                             </p>
                           )}
-                          {entry.state === "error" && (
-                            <p>
-                              {entry.error || "Recording could not finish."}
-                            </p>
+                          {item.state === "error" && (
+                            <p>{item.error || "Recording could not finish."}</p>
                           )}
                           <button
                             className="coast-sheet-done"
