@@ -219,11 +219,6 @@ export function unbind(binding: VideoBinding) {
         binding.videoChangeListener = undefined;
     }
 
-    if (binding.mouseMoveListener) {
-        document.removeEventListener('mousemove', binding.mouseMoveListener);
-        binding.mouseMoveListener = undefined;
-    }
-
     if (binding.heartbeatInterval) {
         clearInterval(binding.heartbeatInterval);
         binding.heartbeatInterval = undefined;

@@ -12,7 +12,7 @@ interface Sources {
     enabled(): boolean;
     pause(): void;
     play(): void;
-    overPopup(x: number, y: number): boolean;
+    overPopup(x: number, y: number, target: EventTarget | null): boolean;
     resumeOnLeave?(): boolean;
     holdOpen?(): boolean;
 }
@@ -35,6 +35,7 @@ export class SaviHoverPause {
     private cue?: Cue;
     private timer?: ReturnType<typeof setTimeout>;
     private ownsPause = false;
+    private immediateTarget?: (target: EventTarget | null) => boolean;
     private acknowledgementTimer?: ReturnType<typeof setTimeout>;
     private left = false;
     constructor(private readonly sources: Sources) {}
@@ -46,6 +47,7 @@ export class SaviHoverPause {
         document.addEventListener('mouseout', this.out, true);
         window.addEventListener('blur', this.cancel);
         this.sources.video.addEventListener('seeking', this.cancel);
+        this.sources.video.addEventListener('emptied', this.cancel);
         this.sources.video.addEventListener('play', this.cancel);
         this.sources.video.addEventListener('pause', this.paused);
     }
@@ -56,6 +58,7 @@ export class SaviHoverPause {
         document.removeEventListener('mouseout', this.out, true);
         window.removeEventListener('blur', this.cancel);
         this.sources.video.removeEventListener('seeking', this.cancel);
+        this.sources.video.removeEventListener('emptied', this.cancel);
         this.sources.video.removeEventListener('play', this.cancel);
         this.sources.video.removeEventListener('pause', this.paused);
     }
@@ -64,6 +67,7 @@ export class SaviHoverPause {
         clearTimeout(this.acknowledgementTimer);
         this.cue = undefined;
         this.ownsPause = false;
+        this.immediateTarget = undefined;
         this.left = false;
     };
     private paused = () => {
@@ -74,6 +78,24 @@ export class SaviHoverPause {
     };
     get hasOwnedPause(): boolean {
         return this.ownsPause;
+    }
+    // An unmatched line can still use the player's immediate pause setting.
+    // Share ownership, seek cancellation and release with the timed hold.
+    pauseImmediately(isSubtitle: (target: EventTarget | null) => boolean) {
+        const { video } = this.sources;
+        if (!this.bound || this.ownsPause || video.paused || video.seeking || video.ended) return;
+        this.cancel();
+        this.immediateTarget = isSubtitle;
+        this.pause();
+    }
+
+    private pause() {
+        this.ownsPause = true;
+        // A lost bridge request must not claim an unrelated manual pause later.
+        this.acknowledgementTimer = setTimeout(() => {
+            if (!this.sources.video.paused) this.cancel();
+        }, 2000);
+        this.sources.pause();
     }
     /** The immediate-hover fallback must only defer when this controller can match the cue. */
     handlesHover(target: EventTarget | null): boolean {
@@ -102,7 +124,7 @@ export class SaviHoverPause {
         }
         this.cue = undefined;
         if (this.ownsPause && this.sources.video.paused) {
-            this.ownsPause = false;
+            this.cancel();
             if (this.sources.resumeOnLeave?.() !== false) this.sources.play();
         }
     }
@@ -110,6 +132,18 @@ export class SaviHoverPause {
         if (event.relatedTarget === null) this.release();
     };
     private move = (event: MouseEvent) => {
+        if (this.immediateTarget) {
+            if (this.immediateTarget(event.target)) {
+                this.left = false;
+                clearTimeout(this.timer);
+            } else if (
+                this.sources.holdOpen?.() ||
+                !this.sources.overPopup(event.clientX, event.clientY, event.target)
+            ) {
+                this.release();
+            }
+            return;
+        }
         if (!this.sources.enabled()) {
             this.release();
             return;
@@ -160,7 +194,12 @@ export class SaviHoverPause {
             }
             return;
         }
-        if (this.cue && this.sources.overPopup(event.clientX, event.clientY)) return;
+        if (
+            this.cue &&
+            !this.sources.holdOpen?.() &&
+            this.sources.overPopup(event.clientX, event.clientY, event.target)
+        )
+            return;
         this.release();
     };
     private tick = () => {
@@ -182,12 +221,7 @@ export class SaviHoverPause {
         // Check the media clock, not elapsed wall time: buffering and rate changes
         // must not move the pause to a different subtitle. A tiny lead keeps text visible.
         if (remaining <= 15) {
-            this.ownsPause = true;
-            // A lost bridge request must not claim an unrelated manual pause later.
-            this.acknowledgementTimer = setTimeout(() => {
-                if (!video.paused) this.cancel();
-            }, 2000);
-            this.sources.pause();
+            this.pause();
         } else {
             this.timer = setTimeout(this.tick, Math.max(4, Math.min(50, (remaining - 10) / (video.playbackRate || 1))));
         }

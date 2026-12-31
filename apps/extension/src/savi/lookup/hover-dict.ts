@@ -21,6 +21,39 @@ export { positionPopup } from './hover/popup';
 export { rangeForCharSpan, tokenAtOffset, tokenSpanAtOffset } from './hit-test';
 
 export class SaviHoverDictionary extends HoverLookup {
+    private _tap = 0;
+    private _pendingTap?: AbortController;
+
+    private readonly _cancelTap = () => {
+        this._tap++;
+        this._pendingTap?.abort();
+        this._pendingTap = undefined;
+    };
+
+    // A tap can outlive tokenization and dictionary I/O. A seek or play
+    // takes precedence, while normal playback may advance to another cue.
+    private _beginTap() {
+        this._cancelTap();
+        const id = this._tap;
+        const episode = this._episodeId();
+        const media = this._playback();
+        const pending = new AbortController();
+        this._pendingTap = pending;
+        if (media instanceof HTMLMediaElement) {
+            for (const event of ['seeking', 'play', 'emptied']) {
+                media.addEventListener(event, this._cancelTap, { signal: pending.signal });
+            }
+        }
+        return {
+            episode,
+            current: () => id === this._tap && episode === this._episodeId() && media === this._playback(),
+            finish: () => {
+                pending.abort();
+                if (this._pendingTap === pending) this._pendingTap = undefined;
+            },
+        };
+    }
+
     start() {
         if (this._bound) return;
         this._bound = true;
@@ -32,9 +65,7 @@ export class SaviHoverDictionary extends HoverLookup {
     }
 
     stop() {
-        this._lifecycle++;
-        this._tap++;
-        this._lookingUp = false;
+        this._cancelTap();
         this.cancelPlaybackResume();
         this._endReveal();
         if (!this._bound) return;
@@ -54,7 +85,7 @@ export class SaviHoverDictionary extends HoverLookup {
     }
 
     get studyOpen(): boolean {
-        return this._lookingUp || this._panelOpen;
+        return !!this._pendingTap || this._panelOpen;
     }
 
     get panelOpen(): boolean {
@@ -65,14 +96,13 @@ export class SaviHoverDictionary extends HoverLookup {
      *  or the transparent word→popup bridge. The binding uses this to keep the
      *  video paused while the cursor moves from a subtitle word onto the popup
      *  (so reaching "+ Add to Anki" doesn't resume playback). */
-    isOverHoverSurface(x: number, y: number): boolean {
+    isOverHoverSurface(x: number, y: number, target?: EventTarget | null): boolean {
         if (this._panelOpen) {
             return true; // study panel up — tell the binding to keep the video paused
         }
-        if (this._pointerOnSurface) {
-            // What the last mousemove actually targeted. elementFromPoint below
-            // does not report top-layer elements, which is where the popup lives
-            // over a bare fullscreen video (SV-44).
+        // Capture listeners can run before the dictionary sees this move.
+        // Top-layer targets may not be reported by elementFromPoint.
+        if (target === undefined ? this._pointerOnSurface : target instanceof Node && this._popup?.contains(target)) {
             return true;
         }
         const el = document.elementFromPoint(x, y);
@@ -268,25 +298,22 @@ export class SaviHoverDictionary extends HoverLookup {
      *  as the hover, so a tap opens the word the box is on. Nothing opens on
      *  punctuation or in the line's padding. */
     private async _openWordDetailAt(line: HTMLElement, text: string, x: number, y: number) {
-        const tap = ++this._tap;
-        this._lookingUp = true;
-        const lifecycle = this._lifecycle;
-        const episode = this._episodeId();
+        const tap = this._beginTap();
         try {
             const study = this._studySelection?.(text);
             // Capture the active cue before tokenization or dictionary I/O can fall behind playback.
             const neighbors = this._neighborsOf(text);
             const tokens = await this._tokenize(text);
-            if (tap !== this._tap || lifecycle !== this._lifecycle || episode !== this._episodeId()) return;
+            if (!tap.current()) return;
             if (!line.isConnected || line.textContent?.trimEnd() !== text) return;
             const span = tokenSpanAtPoint(line, tokens, x, y, hitPadFor(line));
             if (span) await this._openWordDetail(text, span, study ?? null, tap, neighbors);
         } catch {
-            if (tap !== this._tap || lifecycle !== this._lifecycle || episode !== this._episodeId()) return;
+            if (!tap.current()) return;
             this._clear();
             this._toast('Dictionary unavailable. Please try again.', 'warn');
         } finally {
-            if (tap === this._tap) this._lookingUp = false;
+            tap.finish();
         }
     }
 
@@ -298,23 +325,25 @@ export class SaviHoverDictionary extends HoverLookup {
         text: string,
         span: TokenSpan,
         study: VideoStudy | null | undefined = this._studySelection?.(text),
-        tap = ++this._tap,
+        tap = this._beginTap(),
         neighbors = this._neighborsOf(text)
     ) {
-        const lifecycle = this._lifecycle;
-        const episode = this._episodeId();
-        const current = () => tap === this._tap && lifecycle === this._lifecycle && episode === this._episodeId();
-        this._lookingUp = false;
+        const { current, episode } = tap;
         if (!JAPANESE.test(span.token.text)) {
+            tap.finish();
             return;
         }
         const term = lookupTermFor(span.token);
-        this._lookingUp = true;
-        const dict = await Promise.resolve(this._lookupDict(term)).catch(() => {
+        let dict;
+        try {
+            dict = await this._lookupDict(term);
+        } catch {
+            if (!current()) return;
             noteProblem('dictionary');
-            return { entries: [], kanji: [] };
-        });
-        if (tap === this._tap) this._lookingUp = false;
+            dict = { entries: [], kanji: [] };
+        } finally {
+            tap.finish();
+        }
         if (!current()) return;
         this._clear(); // the hover popup and highlight give way to the full panel
         // Opening the study panel is MINING intent, not a failure to recall —
@@ -350,6 +379,7 @@ export class SaviHoverDictionary extends HoverLookup {
             if (video instanceof HTMLMediaElement) {
                 video.addEventListener('play', this._manualPlayback);
                 video.addEventListener('seeking', this._manualPlayback);
+                video.addEventListener('emptied', this._manualPlayback);
             }
         }
         // Make sure the daemon has the whole-episode transcript (once per episode) so
@@ -417,8 +447,7 @@ export class SaviHoverDictionary extends HoverLookup {
      *  hover-pause feature paused it, clearing _panelOpen lets the binding resume on
      *  the next mouse move (or stay paused, per the user's hover-pause mode). */
     private _onPanelClosed() {
-        this._tap++;
-        this._lookingUp = false;
+        this._cancelTap();
         this._endReveal();
         this._panelOpen = false;
         if (this._pausedForPanel) {

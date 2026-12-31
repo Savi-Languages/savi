@@ -177,9 +177,13 @@ describe('hover overlays follow subtitle layout without mouse movement', () => {
                     text,
                     expect.objectContaining({ start: 3 }),
                     null,
-                    expect.any(Number),
+                    expect.objectContaining({ current: expect.any(Function), finish: expect.any(Function) }),
                     neighbors
                 );
+                const tap = open.mock.calls[0][3] as { current(): boolean };
+                expect(tap.current()).toBe(true);
+                dict.stop();
+                expect(tap.current()).toBe(false);
             } else {
                 expect(open).not.toHaveBeenCalled();
             }

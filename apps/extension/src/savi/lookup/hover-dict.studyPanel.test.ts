@@ -170,6 +170,105 @@ describe('SaviHoverDictionary tap panel — pauses through the binding, not the 
         }
     });
 
+    it.each(['seeking', 'play', 'emptied', 'replacement'])(
+        'does not pause or study a stale word after %s during dictionary lookup',
+        async (event) => {
+            let media = document.createElement('video');
+            Object.defineProperty(media, 'paused', { value: false });
+            const playback = { pause: jest.fn(), play: jest.fn() };
+            const dict = new SaviHoverDictionary(
+                () => media,
+                () => [],
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                playback
+            ) as any;
+            let finish!: (value: unknown) => void;
+            jest.spyOn(dict, '_lookupDict').mockReturnValueOnce(
+                new Promise((resolve) => {
+                    finish = resolve;
+                })
+            );
+            const panel = dict._ensureWordPanel();
+            const show = jest.spyOn(panel, 'show');
+            const reveal = jest.spyOn(dict, '_noteReveal');
+            try {
+                const request = dict._openWordDetail('改善を', span);
+                expect(dict.studyOpen).toBe(true);
+                if (event === 'replacement') {
+                    media = document.createElement('video');
+                    Object.defineProperty(media, 'paused', { value: false });
+                } else media.dispatchEvent(new Event(event));
+                finish({ entries, kanji: [] });
+                await request;
+                await settle();
+                expect(playback.pause).not.toHaveBeenCalled();
+                expect(playback.play).not.toHaveBeenCalled();
+                expect(show).not.toHaveBeenCalled();
+                expect(reveal).not.toHaveBeenCalled();
+                expect(dict.studyOpen).toBe(false);
+            } finally {
+                panel.destroy();
+                dict.stop();
+            }
+        }
+    );
+
+    it('releases a pending tap immediately on seek and ignores a late tokenizer failure', async () => {
+        const video = document.createElement('video');
+        const dict = new SaviHoverDictionary(() => video) as any;
+        let reject!: (cause: Error) => void;
+        jest.spyOn(dict, '_tokenize').mockReturnValueOnce(
+            new Promise((_, fail) => {
+                reject = fail;
+            })
+        );
+        const toast = jest.spyOn(dict, '_toast').mockImplementation(() => {});
+        try {
+            const request = dict._openWordDetailAt(document.createElement('span'), '改善を', 0, 0);
+            expect(dict.studyOpen).toBe(true);
+            video.dispatchEvent(new Event('seeking'));
+            const pending = dict.studyOpen;
+            reject(new Error('offline'));
+            await request;
+            expect(pending).toBe(false);
+            expect(toast).not.toHaveBeenCalled();
+            await openPanel(dict);
+            expect(dict.panelOpen).toBe(true);
+        } finally {
+            dict._wordPanel?.destroy();
+            dict.stop();
+        }
+    });
+
+    it('keeps a newer tap pending when the old lookup finishes after a seek', async () => {
+        const media = document.createElement('video');
+        const dict = new SaviHoverDictionary(() => media) as any;
+        const replies: ((value: unknown) => void)[] = [];
+        jest.spyOn(dict, '_lookupDict').mockImplementation(() => new Promise((resolve) => replies.push(resolve)));
+        const panel = dict._ensureWordPanel();
+        const show = jest.spyOn(panel, 'show');
+        try {
+            const old = dict._openWordDetail('改善を', span);
+            media.dispatchEvent(new Event('seeking'));
+            const fresh = dict._openWordDetail('雨', { token: tok('雨'), start: 0, end: 1 });
+            replies[0]({ entries, kanji: [] });
+            await old;
+            expect(dict.studyOpen).toBe(true);
+            expect(show).not.toHaveBeenCalled();
+            media.dispatchEvent(new Event('timeupdate'));
+            replies[1]({ entries, kanji: [] });
+            await fresh;
+            await settle();
+            expect(show.mock.calls.map(([input]: any[]) => input.term)).toEqual(['雨']);
+        } finally {
+            panel.destroy();
+            dict.stop();
+        }
+    });
+
     it('ignores an earlier dictionary response after a second tap in the same video', async () => {
         const video = fakeVideo(true);
         const dict = new SaviHoverDictionary(() => video) as any;
@@ -264,7 +363,7 @@ describe('SaviHoverDictionary tap panel — pauses through the binding, not the 
         dict.stop();
     });
 
-    it.each(['play', 'seeking'])('does not override a later manual pause after %s', async (event) => {
+    it.each(['play', 'seeking', 'emptied'])('does not override a later manual pause after %s', async (event) => {
         const video = document.createElement('video');
         let paused = false;
         Object.defineProperty(video, 'paused', { get: () => paused });

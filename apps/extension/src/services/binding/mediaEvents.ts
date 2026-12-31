@@ -12,6 +12,23 @@ import { PauseOnHoverMode } from '@/lib/settings';
 import { buildSubtitleTracks } from '@/lib/util';
 import { shouldPauseForAsbplayerHover, isSubtitleHoverTarget } from '../pause-on-hover';
 import type { VideoBinding } from './VideoBinding';
+import { SaviHoverPause } from '../../savi/playback/hover-pause';
+
+export function createHoverPause(binding: VideoBinding) {
+    return new SaviHoverPause({
+        video: binding.video,
+        subtitles: () => binding.subtitleController.subtitles,
+        enabled: () =>
+            binding._saviLanguageActive &&
+            binding.pauseOnHoverMode !== PauseOnHoverMode.disabled &&
+            !binding.subtitleController.immersionHideSubtitles,
+        pause: () => binding.pause(),
+        play: () => void binding.play(true),
+        overPopup: (x, y, target) => binding.saviHoverDictionary.isOverHoverSurface(x, y, target),
+        resumeOnLeave: () => binding.pauseOnHoverMode === PauseOnHoverMode.inAndOut,
+        holdOpen: () => binding.saviHoverDictionary.studyOpen,
+    });
+}
 
 export function subscribeMedia(binding: VideoBinding) {
     binding.playListener = (event) => {
@@ -25,7 +42,6 @@ export function subscribeMedia(binding: VideoBinding) {
         };
 
         browser.runtime.sendMessage(command);
-        binding.pausedDueToHover = false;
 
         if (binding._playModes.has(PlayMode.repeat) && binding._pendingAutoRepeatTargetTimestamp > 0) {
             binding.seek(binding._pendingAutoRepeatTargetTimestamp);
@@ -118,28 +134,7 @@ export function subscribeMedia(binding: VideoBinding) {
                 saviHoverPauseActive: binding.saviHoverPause.handlesHover(mouseEvent.target),
             })
         ) {
-            binding.pause();
-            binding.pausedDueToHover = true;
-
-            if (binding.mouseMoveListener) {
-                document.removeEventListener('mousemove', binding.mouseMoveListener);
-                binding.mouseMoveListener = undefined;
-            }
-
-            binding.mouseMoveListener = (e: MouseEvent) => {
-                // Stay paused while the cursor is on subtitle text OR savi's
-                // own hover surfaces (the dictionary popup / the word→popup
-                // bridge) — so moving onto the popup to click "+ Add to Anki"
-                // keeps it paused. Resume only once off both.
-                const onText = isSubtitleHoverTarget(e.target);
-                const onHoverSurface = binding.saviHoverDictionary.isOverHoverSurface(e.clientX, e.clientY);
-                if (binding._shouldAutoResumeOnSubtitlesMouseOut && !onText && !onHoverSurface) {
-                    binding.play(true);
-                    binding.pausedDueToHover = false;
-                }
-            };
-
-            document.addEventListener('mousemove', binding.mouseMoveListener);
+            binding.saviHoverPause.pauseImmediately(isSubtitleHoverTarget);
         }
         binding.hoveredToken.handleMouseOver(mouseEvent);
     };

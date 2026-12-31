@@ -34,7 +34,7 @@ import { SaviCaptureController } from '../../savi/capture/capture-controller';
 import { SaviHoverDictionary } from '../../savi/lookup/hover-dict';
 import { SaviGlossController } from '../../savi/lookup/gloss';
 import { SaviGlossHover } from '../../savi/lookup/gloss-hover';
-import { SaviHoverPause } from '../../savi/playback/hover-pause';
+import type { SaviHoverPause } from '../../savi/playback/hover-pause';
 import { SaviControlsClearance } from '../../savi/playback/controls-clearance';
 import { SaviEncounterReporter } from '../../savi/lookup/encounter-reporter';
 import { SaviRecordingGuardBanner } from '../../savi/capture/recording-guard-banner';
@@ -59,7 +59,7 @@ import {
     resetSubtitles,
     updateRegisteredVideoSrc,
 } from './language';
-import { subscribeMedia } from './mediaEvents';
+import { createHoverPause, subscribeMedia } from './mediaEvents';
 import { subscribeCommands } from './messages';
 import {
     takeScreenshot,
@@ -91,7 +91,6 @@ export class VideoBinding {
     seekableTracks: SeekableTracks = calculateSeekableTracksValue([0]);
     recordingMediaStartedTimestamp?: number;
     recordingMediaWithScreenshot: boolean;
-    pausedDueToHover = false;
     _playModes: Set<PlayMode> = new Set([PlayMode.normal]);
     _seekDuration = 3;
     _speedChangeStep = 0.1;
@@ -208,7 +207,6 @@ export class VideoBinding {
     playbackRateListener?: EventListener;
     videoChangeListener?: EventListener;
     canPlayListener?: EventListener;
-    mouseMoveListener?: (event: MouseEvent) => void;
     listener?: (message: any, sender: Browser.runtime.MessageSender, sendResponse: (response?: any) => void) => void;
     heartbeatInterval?: NodeJS.Timeout;
     _registeredVideoSrc: string;
@@ -300,7 +298,7 @@ export class VideoBinding {
             {
                 pause: () => this.pause(),
                 play: () => void this.play(true),
-                pauseAlreadyOwned: () => this.saviHoverPause.hasOwnedPause || this.pausedDueToHover,
+                pauseAlreadyOwned: () => this.saviHoverPause.hasOwnedPause,
             },
             (text) => this.saviWatchInterest.studySelection(text)
         );
@@ -336,19 +334,7 @@ export class VideoBinding {
                 this.saviInteractionClock.note();
             },
         });
-        this.saviHoverPause = new SaviHoverPause({
-            video: this.video,
-            subtitles: () => this.subtitleController.subtitles,
-            enabled: () =>
-                this._saviLanguageActive &&
-                this.pauseOnHoverMode !== PauseOnHoverMode.disabled &&
-                !this.subtitleController.immersionHideSubtitles,
-            pause: () => this.pause(),
-            play: () => void this.play(true),
-            overPopup: (x, y) => this.saviHoverDictionary.isOverHoverSurface(x, y),
-            resumeOnLeave: () => this.pauseOnHoverMode === PauseOnHoverMode.inAndOut,
-            holdOpen: () => this.saviHoverDictionary.panelOpen,
-        });
+        this.saviHoverPause = createHoverPause(this);
         // Encounter recording (SV-18): every primary-track line that starts
         // showing is posted to the daemon as watch-time exposure, whether or not
         // audio capture is running.
@@ -473,10 +459,6 @@ export class VideoBinding {
             },
             frameId: this.frameId,
         };
-    }
-
-    get _shouldAutoResumeOnSubtitlesMouseOut() {
-        return this.pauseOnHoverMode === PauseOnHoverMode.inAndOut && this.pausedDueToHover && this.video.paused;
     }
 
     bind() {

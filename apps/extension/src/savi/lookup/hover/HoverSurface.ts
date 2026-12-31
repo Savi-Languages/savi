@@ -41,9 +41,6 @@ export abstract class HoverSurface {
     protected _prefetchRetryAt = 0;
     protected _panelPlayback: Pick<HTMLMediaElement, 'paused' | 'pause' | 'play'> | null = null;
     protected _panelEpisode: string | undefined;
-    protected _lifecycle = 0;
-    protected _tap = 0;
-    protected _lookingUp = false;
     protected _popup: HTMLDivElement | null = null;
     protected _popupContent: HTMLDivElement | null = null;
     private _arrow: HTMLDivElement | null = null;
@@ -126,6 +123,7 @@ export abstract class HoverSurface {
         if (this._panelPlayback instanceof HTMLMediaElement) {
             this._panelPlayback.removeEventListener('play', this._manualPlayback);
             this._panelPlayback.removeEventListener('seeking', this._manualPlayback);
+            this._panelPlayback.removeEventListener('emptied', this._manualPlayback);
         }
         this._pausedForPanel = false;
         this._panelPlayback = null;
