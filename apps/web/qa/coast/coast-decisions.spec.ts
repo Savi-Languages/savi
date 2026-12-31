@@ -95,7 +95,15 @@ test("inspect evidence without admitting a word", async ({ page }, info) => {
     .locator("dl")
     .evaluate((dl) => dl.scrollWidth <= dl.clientWidth + 1);
   expect(fits).toBe(true);
+  await page.screenshot({ path: info.outputPath("review-subtitle.png") });
+  await detail.locator("dl").evaluate((node) => {
+    node.scrollIntoView({ block: "start", behavior: "instant" });
+  });
+  await expect(detail.getByText("Episode", { exact: true })).toBeInViewport();
   await page.screenshot({ path: info.outputPath("review-evidence.png") });
+  const last = detail.getByText("Soak vocabulary", { exact: true });
+  await last.scrollIntoViewIfNeeded();
+  await expect(last).toBeInViewport();
   await page.keyboard.press("Escape");
   await expect(detail).toHaveCount(0);
   await expect(inspect).toBeFocused();

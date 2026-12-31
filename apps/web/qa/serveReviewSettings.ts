@@ -124,6 +124,46 @@ export function serveReviewSettings(
       await (heldTranscript ?? new Promise((r) => setTimeout(r, 1500)));
       return respond({ text: "Quiero comprar un martillo", provider: "qa" });
     })();
+  if (
+    fixture.replayGrade &&
+    path === "/v2/ai/chat" &&
+    body.label === "reader-question"
+  ) {
+    const input = JSON.parse(body.messages.at(-1).content);
+    const question = "How is it used here?";
+    const first = "It refers to order.";
+    const previous = input.conversation;
+    if (
+      input.sentence !== fixture.line ||
+      input.selected !== "秩序" ||
+      !Array.isArray(previous)
+    )
+      return respond({ error: "Unexpected card" }, 400);
+    if (!document.body.dataset.failedCardQuestion) {
+      document.body.dataset.failedCardQuestion = "once";
+      return respond({ error: "Synthetic question failure" }, 500);
+    }
+    const initial = previous.length === 0 && input.question === question;
+    const followUp =
+      input.question === "Which other word is paired with it?" &&
+      previous.length === 2 &&
+      previous[0].role === "user" &&
+      previous[0].content === question &&
+      previous[1].role === "assistant" &&
+      previous[1].content === first;
+    if (!initial && !followUp)
+      return respond({ error: "Unexpected conversation" }, 400);
+    return respond({
+      text: JSON.stringify({
+        scope: "passage",
+        quote: "信用と秩序",
+        answer: initial ? first : "The other word is trust.",
+      }),
+      truncated: false,
+      provider: "qa",
+      model: "qa",
+    });
+  }
   if (path === "/v2/ai/chat")
     return respond({
       text: "I'm sorry, I can't help with that.",

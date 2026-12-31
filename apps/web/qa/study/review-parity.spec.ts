@@ -148,6 +148,80 @@ interface QueueProbe {
   };
 }
 
+test("question retry and Back leave the previous grade undoable", async ({
+  page,
+}) => {
+  await page.route(/^https?:/, (route) =>
+    new URL(route.request().url()).hostname === "127.0.0.1"
+      ? route.continue()
+      : route.abort(),
+  );
+  await page.goto("/qa/?replayGrade");
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  const word = (name: string) =>
+    page.getByRole("heading", { name, exact: true });
+  const remembered = page.getByRole("button", { name: /I remembered it/ });
+  const undo = button("Undo last rating");
+  const back = async () => {
+    const handled = await page.evaluate(
+      () =>
+        !document.dispatchEvent(
+          new Event("savi:native-back", { bubbles: true, cancelable: true }),
+        ),
+    );
+    expect(handled).toBe(true);
+  };
+  const noWrites = async () => {
+    const result = await page.evaluate(async () => ({
+      pending: await (window as Window & QueueProbe).gradeQueue.pending(),
+      receipt: sessionStorage.getItem("qa.episode-receipt"),
+    }));
+    expect(result).toEqual({ pending: [], receipt: null });
+  };
+  await button("Antihero").click();
+  await page.getByRole("button", { name: /Review Antihero/ }).click();
+  await expect(word("著しい")).toBeVisible();
+  await button("Show answer").click();
+  await remembered.click();
+  await expect(word("秩序")).toBeVisible();
+  await button("Show answer").click();
+  await expect(undo).toBeEnabled();
+  await noWrites();
+  await button("Card details").click();
+  await button("Ask a follow-up").click();
+  const thread = page.getByRole("log", { name: "Passage discussion" });
+  await button("How is it used here?").click();
+  await button("Retry question").click();
+  await expect(thread).toContainText("It refers to order.");
+  const draft = page.getByRole("textbox");
+  await draft.fill("Which other word is paired with it?");
+  await button("Ask").click();
+  await expect(thread).toContainText("The other word is trust.");
+  await draft.fill("One more example");
+  await back();
+  await expect(thread).toHaveCount(0);
+  await expect(button("Ask a follow-up")).toBeVisible();
+  await back();
+  await expect(word("秩序")).toBeVisible();
+  await expect(remembered).toBeEnabled();
+  await expect(button("Show answer")).toHaveCount(0);
+  await expect(undo).toBeEnabled();
+  await noWrites();
+  await button("Card details").click();
+  await button("Ask a follow-up").click();
+  await expect(draft).toHaveValue("One more example");
+  await expect(thread).toContainText("The other word is trust.");
+  await back();
+  await expect(thread).toHaveCount(0);
+  await back();
+  await undo.click();
+  await expect(word("著しい")).toBeVisible();
+  await expect(remembered).toBeEnabled();
+  await expect(undo).toHaveCount(0);
+  await noWrites();
+});
+
 test("one pending grade survives reload and syncs with its contact", async ({
   page,
 }) => {
