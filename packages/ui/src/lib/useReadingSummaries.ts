@@ -4,7 +4,11 @@ import { useLibraryRevision } from "./libraryRevision";
 import type { ReadingSummary } from "./reading";
 import { ReadingRepository, readingAccessDenied } from "./readingRepository";
 
-export function useReadingSummaries() {
+export function useReadingSummaries(): {
+  books: ReadingSummary[] | undefined;
+  error: boolean;
+  onlineOnly?: ReadingSummary[];
+} {
   const revision = useLibraryRevision();
   const [books, setBooks] = usePageSnapshot<ReadingSummary[] | undefined>(
     "books",
