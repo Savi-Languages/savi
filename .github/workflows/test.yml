@@ -73,7 +73,9 @@ jobs:
       ${{ inputs.browser_probe && 'browser diagnostic' || 'mobile review' }}
       (Chromium + WebKit, shard ${{ matrix.shard }}/12)
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # Slow Ubuntu mirrors can consume most of a manual run before the
+    # browsers start. Keep the same Playwright time limit for every run.
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 30 || 15 }}
     strategy:
       fail-fast: false
       matrix:

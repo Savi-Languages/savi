@@ -126,20 +126,31 @@ export function useReaderProgress({
       true,
     );
   }, [doc.id]);
-  function applyCloudProgress(remote: ReadingRecord) {
+  function applyCloudProgress(
+    remote: ReadingRecord,
+    source: "refresh" | "choice" = "refresh",
+    next = remote.progress,
+  ) {
     progressRevision.current++;
     const moved =
-      remote.progress.sentence !== progress.current.sentence ||
-      remote.progress.audioMs !== progress.current.audioMs;
+      next.sentence !== progress.current.sentence ||
+      next.audioMs !== progress.current.audioMs;
     confirmedVersion.current = remote.version;
     baseline.current = remote.progress;
-    progress.current = remote.progress;
-    setRecord(remote);
+    progress.current = next;
+    if (!mounted.current) return;
+    setRecord({ ...remote, progress: next });
     setHasCloudCopy(remote.version > 0);
-    if (!moved) return;
-    onCloudPosition(remote.progress.sentence);
-    lastAudioSave.current = remote.progress.audioMs;
-    controller.current?.restorePosition(remote.progress.audioMs);
+    // A media key can resume audio while a decision is in flight. Only an
+    // explicit choice should reposition playback that has already started.
+    if (
+      source === "refresh" &&
+      (!moved || controller.current?.snapshot().playing)
+    )
+      return;
+    onCloudPosition(next.sentence);
+    lastAudioSave.current = next.audioMs;
+    controller.current?.restorePosition(next.audioMs);
   }
   useEffect(() => {
     mounted.current = true;
@@ -190,18 +201,18 @@ export function useReaderProgress({
           });
           if (committing.current === task) {
             if (!idle()) {
-              // If a seek interrupted the write, the next checkpoint must
-              // start from the saved copy and retain the learner's edit.
-              if (baseline.current === before) {
-                baseline.current = book.record.progress;
-                progress.current = reconcileReadingProgress(
-                  book.record.progress,
-                  before,
-                  progress.current,
-                );
-                if (mounted.current)
-                  setRecord({ ...book.record, progress: progress.current });
-              }
+              // Keep edits made during the write. A paused player must also
+              // follow the merged position or the next save can undo it.
+              if (baseline.current !== before) return;
+              const next =
+                progress.current === before
+                  ? book.record.progress
+                  : reconcileReadingProgress(
+                      book.record.progress,
+                      before,
+                      progress.current,
+                    );
+              applyCloudProgress(book.record, "refresh", next);
               return;
             }
             applyCloudProgress(book.record);
@@ -263,7 +274,7 @@ export function useReaderProgress({
   function restoreProgress(remote: ReadingRecord) {
     if (!mounted.current) return;
     setError("");
-    applyCloudProgress(remote);
+    applyCloudProgress(remote, "choice");
   }
   return {
     record,

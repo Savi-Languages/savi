@@ -5,6 +5,8 @@ import type { SettingRow } from "../../lib/types";
 import { afterEach, expect, it, vi } from "vitest";
 import { ApiError } from "../../lib/api";
 import { api } from "../../lib/instances";
+import { ReadingPlayer } from "../../lib/readingPlayer";
+import { AudioStub, sentences } from "../../lib/readingPlayer.testFixtures";
 import { ReadingRepository } from "../../lib/readingRepository";
 import { loadTranscriptSync } from "../../lib/transcriptSyncSettings";
 import { Cache, doc, server } from "../../lib/readingRepository.testFixtures";
@@ -18,7 +20,7 @@ afterEach(() => {
   api.setToken("");
 });
 
-async function reader() {
+async function reader(player: ReadingPlayer | null = null) {
   api.setToken("dev:offline-reader");
   const cloud = server();
   const cache = new Cache();
@@ -31,13 +33,13 @@ async function reader() {
     pending: true,
     initial: saved.record,
     repository: repo,
-    controller: { current: null },
+    controller: { current: player },
     scrollCheckpoint: { current: null },
     lastAudioSave: { current: position.audioMs },
     onCloudPosition: vi.fn(),
   };
   const mount = () => renderHook(() => useReaderProgress(options));
-  return { cloud, repo, sync, mount, saved, cache };
+  return { cloud, repo, sync, mount, saved, cache, options };
 }
 
 const conflict = () => new ApiError(409, "Progress changed on another device.");
@@ -105,6 +107,114 @@ it("keeps capture retries private until consent is refreshed", async () => {
   expect((await repo.open(doc.id)).roaming?.dirty).toEqual([]);
   expect(api.putSetting).toHaveBeenCalled();
 });
+
+function loadedPlayer() {
+  const audio = Object.assign(new AudioStub(), { readyState: 1 });
+  const player = new ReadingPlayer(
+    audio as unknown as HTMLAudioElement,
+    sentences,
+    undefined,
+    1200,
+  );
+  return { audio, player };
+}
+
+it.each(["device", "cloud"] as const)(
+  "honors an explicit %s choice if playback resumes while saving",
+  async (choice) => {
+    const { audio, player } = loadedPlayer();
+    const { cloud, repo, mount, sync } = await reader(player);
+    const peer = new ReadingRepository(undefined, new Cache(), cloud.request);
+    await peer.open(doc.id);
+    await peer.save(doc.id, (p) => ({ ...p, audioMs: 5200, sentence: 0 }));
+    const { result, unmount } = mount();
+    try {
+      await act(async () => {
+        await expect(sync.mock.results[0].value).rejects.toMatchObject({
+          status: 409,
+        });
+      });
+      const { local, remote } = await repo.comparePlaces(doc);
+      const saving = repo.resolvePlace(local, remote, choice);
+      await player.play();
+      audio.currentTime = 2;
+      player.tick();
+      const selected = await saving;
+      act(() => result.current.restoreProgress(selected));
+      await act(async () => {
+        await result.current.flush();
+        await sync.mock.results.at(-1)!.value;
+      });
+      const ms = choice === "device" ? 1200 : 5200;
+      expect(player.checkpointPositionMs).toBe(ms);
+      expect(cloud.remote?.progress.audioMs).toBe(ms);
+      expect(cloud.remote?.version).toBe(selected.version);
+    } finally {
+      unmount();
+      player.dispose();
+    }
+  },
+);
+
+it.each(["dialog", "bookmark", "play", "seek"] as const)(
+  "keeps the right audio checkpoint during refresh and %s",
+  async (action) => {
+    const { audio, player } = loadedPlayer();
+    const dialog = document.createElement("dialog");
+    const { cloud, cache, mount, sync, options } = await reader(player);
+    const { result, unmount } = mount();
+    try {
+      expect(player.checkpointPositionMs).toBe(1200);
+      await act(async () => {
+        await sync.mock.results[0].value;
+      });
+      const peer = new ReadingRepository(undefined, new Cache(), cloud.request);
+      await peer.open(doc.id);
+      await peer.save(doc.id, (p) => ({ ...p, audioMs: 5200, sentence: 0 }));
+      const put = cache.put.bind(cache);
+      vi.spyOn(cache, "put").mockImplementationOnce(async (key, value) => {
+        if (action === "dialog") {
+          dialog.open = true;
+          document.body.append(dialog);
+        } else if (action === "bookmark") {
+          result.current.changeProgress({ bookmarks: [1] });
+        } else if (action === "play") {
+          await player.play();
+          audio.currentTime = 2;
+          player.tick();
+        } else {
+          player.seek(3100);
+          result.current.changeProgress({ audioMs: 3100 });
+        }
+        await put(key, value);
+      });
+      await act(async () => {
+        window.dispatchEvent(new Event("online"));
+      });
+      const ms = action === "play" ? 2000 : action === "seek" ? 3100 : 5200;
+      if (action === "dialog") expect(dialog.open).toBe(true);
+      if (action === "play") expect(player.snapshot().playing).toBe(true);
+      dialog.remove();
+      await act(async () => {
+        await result.current.flush();
+        await sync.mock.results.at(-1)!.value;
+      });
+      expect(cloud.remote?.progress.audioMs).toBe(ms);
+      expect(player.checkpointPositionMs).toBe(ms);
+      if (ms === 5200) {
+        expect(options.lastAudioSave.current).toBe(ms);
+        expect(cloud.remote?.progress.sentence).toBe(0);
+        expect(options.onCloudPosition).toHaveBeenCalledWith(0);
+      }
+      if (action === "bookmark")
+        expect(cloud.remote?.progress.bookmarks).toEqual([1]);
+    } finally {
+      dialog.remove();
+      unmount();
+      player.dispose();
+    }
+  },
+);
 
 it.each([false, true])(
   "keeps a seek during a cache write (flush now %s)",
