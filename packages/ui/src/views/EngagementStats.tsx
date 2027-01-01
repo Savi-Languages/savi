@@ -10,7 +10,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useAppLang } from "../lib/appLang";
 import { useShowLibrary } from "../lib/showLibrary";
 import { buildSourceNames } from "../lib/sourceLabel";
-import { formatDuration } from "../lib/kindPalette";
+import { formatDuration, minuteAmount } from "../lib/kindPalette";
 import type { LocalDay, LocalHour } from "../lib/localDays";
 import FaultNotice from "./FaultNotice";
 import { Panel, Card } from "./stats/sections";
@@ -226,7 +226,8 @@ export default function EngagementStats({
 
   if (coast && !advanced && days.length) {
     const peak = Math.max(1, ...days.map((d) => d.totalMs));
-    const minutes = (ms: number) => Math.round(ms / 60000);
+    const minutes = (ms: number) => ms / 60000;
+    const average = minuteAmount(minutes(windowTotal / days.length));
     function point({ day, totalMs, byKind: k }: LocalDay) {
       return {
         label: new Date(day + "T12:00:00").toLocaleDateString(
@@ -241,7 +242,7 @@ export default function EngagementStats({
           minutes(k.watchMs),
           minutes(k.flashcardMs),
         ],
-        height: Math.round((totalMs / peak) * 100),
+        height: totalMs ? Math.max(1, Math.round((totalMs / peak) * 100)) : 0,
       };
     }
     const plot = days.map(point);
@@ -277,7 +278,7 @@ export default function EngagementStats({
               <strong>
                 {totals[i] >= 3600000
                   ? formatDuration(totals[i])
-                  : minutes(totals[i]) + " min"}
+                  : minuteAmount(minutes(totals[i])) + " min"}
               </strong>
             </div>
           ))}
@@ -292,7 +293,7 @@ export default function EngagementStats({
             </div>
             <div className="activity-row">
               Daily average
-              <strong>{minutes(windowTotal / days.length)} min</strong>
+              <strong>{average} min</strong>
             </div>
           </>
         )}
@@ -335,7 +336,7 @@ export default function EngagementStats({
               day: Math.min(selected ?? plot.length - 1, plot.length - 1),
               streak: streakLabel,
               total: windowTotal ? formatDuration(windowTotal) : "0 min",
-              average: minutes(windowTotal / days.length) + " min / day",
+              average: average + " min / day",
             }}
             activity={activity}
             personal={<PersonalStats lang={lang} from={todayStart} to={toMs} />}

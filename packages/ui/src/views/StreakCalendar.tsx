@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { LocalDay } from "../lib/localDays";
+import { minuteAmount } from "../lib/kindPalette";
 import ReadingDialog from "./ReadingDialog";
 import Icon from "./Icon";
 import "../coast/calendar.css";
@@ -8,8 +9,7 @@ const date = (key: string) => new Date(key + "T12:00:00");
 const label = (key: string) =>
   date(key).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 const count = (n: number) => n + (n === 1 ? " day" : " days");
-const minutes = (ms: number) =>
-  ms > 0 && ms < 60000 ? "<1 min" : Math.round(ms / 60000) + " min";
+const minutes = (ms: number) => minuteAmount(ms / 60000) + " min";
 
 function activities({ byKind: k }: LocalDay) {
   const rows: [string, number][] = [

@@ -61,6 +61,11 @@ export function kindColors(): Record<ActivityKind, string> {
   return out;
 }
 
+/** Keep brief activity distinct from a zero in minute-based displays. */
+export function minuteAmount(minutes: number): string {
+  return minutes > 0 && minutes < 1 ? "<1" : String(Math.round(minutes));
+}
+
 /** Human-readable duration: "1h 24m", "38m", "45s". Zero reads as an em dash
  *  so an empty day doesn't shout "0m" in a table. */
 export function formatDuration(ms: number): string {
@@ -68,6 +73,7 @@ export function formatDuration(ms: number): string {
   if (ms < 1000) return "<1s";
   const seconds = Math.round(ms / 1000);
   if (seconds < 60) return `${seconds}s`;
+  if (ms < 60_000) return "<1m";
   const totalMinutes = Math.round(ms / 60_000);
   const hours = Math.floor(totalMinutes / 60);
   const minutes = totalMinutes % 60;

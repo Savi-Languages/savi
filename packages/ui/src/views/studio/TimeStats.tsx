@@ -7,6 +7,14 @@ import ChoiceGroup from "../../coast/ChoiceGroup";
 import { StudioCommand } from "./commands";
 import { Glyph } from "../../coast/studio/Glyph";
 import type { ScreenData } from "../../coast/studio/model";
+import { minuteAmount } from "../../lib/kindPalette";
+
+function spokenMinutes(minutes: number) {
+  const value = minuteAmount(minutes);
+  if (value === "<1") return "less than 1 minute";
+  return value + (value === "1" ? " minute" : " minutes");
+}
+
 const sections = [
   { value: "stats", label: "Time" },
   { value: "vocabulary", label: "Vocabulary" },
@@ -173,7 +181,7 @@ export function TimeStats({
                     {data.day === data.days.length - 1 ? "Today" : day.label}
                   </h3>
                   <span className="badge blue plotReading">
-                    {day.amount[0]} min
+                    {minuteAmount(day.amount[0])} min
                   </span>
                 </div>
                 {table ? (
@@ -188,7 +196,9 @@ export function TimeStats({
                       {data.days.map((d, i) => (
                         <tr key={i}>
                           <td>{d.label}</td>
-                          <td>{d.amount[0]}</td>
+                          <td aria-label={spokenMinutes(d.amount[0])}>
+                            {minuteAmount(d.amount[0])}
+                          </td>
                         </tr>
                       ))}
                     </tbody>
@@ -199,7 +209,7 @@ export function TimeStats({
                       <button
                         key={i}
                         className={i === data.day ? "here" : ""}
-                        aria-label={d.label + " " + d.amount[0] + " minutes"}
+                        aria-label={d.label + " " + spokenMinutes(d.amount[0])}
                         aria-pressed={i === data.day}
                         data-command={"day:" + i}
                       >
@@ -219,7 +229,7 @@ export function TimeStats({
                   {["Listening", secondary, "Review"].map((label, i) => (
                     <div key={i}>
                       <span>{label}</span>
-                      <strong>{day.amount[i + 1]} min</strong>
+                      <strong>{minuteAmount(day.amount[i + 1])} min</strong>
                     </div>
                   ))}
                 </div>

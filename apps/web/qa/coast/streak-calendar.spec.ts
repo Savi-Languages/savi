@@ -54,6 +54,20 @@ test("short measured activity counts on the weekly strip", async ({ page }) => {
   await expect(card).toContainText("1 day");
   await expect(card.locator(".weekDay.studied")).toHaveCount(1);
   await expect(card.locator(".weekDay.now svg")).toBeVisible();
+  const graph = page.locator(".timeGraph");
+  await expect(graph.locator(".plotReading")).toHaveText("<1 min");
+  await expect(graph.locator(".timeFigure span")).toHaveText("<1 min / day");
+  await expect(
+    graph.getByRole("button", { name: /less than 1 minute/, pressed: true }),
+  ).toHaveCount(1);
+  await graph.getByRole("button", { name: "Show table" }).click();
+  const time = graph.locator("tbody tr td:last-child");
+  await expect(time.last()).toHaveText("<1");
+  await expect(time.first()).toHaveText("0");
+  await graph.getByRole("button", { name: "Activity details" }).click();
+  const summary = page.locator(".activity-summary");
+  await expect(summary.getByText("<1 min", { exact: true })).toHaveCount(2);
+  await page.getByRole("button", { name: "Back to Stats" }).click();
   await card.click();
   await expect(
     page.getByRole("button", {
