@@ -124,6 +124,7 @@ export function StatisticsSelector<T extends string | number>({
             {options.map(({ value, label }) => (
                 <div key={value}>
                     <Button
+                        aria-pressed={selected === value}
                         variant={selected === value ? 'contained' : 'outlined'}
                         startIcon={<BarChartIcon />}
                         onClick={() => onSelect(value)}

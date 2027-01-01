@@ -63,28 +63,6 @@ const CenteredBox: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     );
 };
 
-function TrackSnapshotSelector({
-    selectedIndex,
-    onSelectedIndex,
-    count,
-}: {
-    selectedIndex: number;
-    onSelectedIndex: (index: number) => void;
-    count: number;
-}) {
-    const { t } = useTranslation();
-    return (
-        <StatisticsSelector
-            selected={selectedIndex}
-            onSelect={onSelectedIndex}
-            options={Array.from({ length: count }, (_, value) => ({
-                value,
-                label: t('settings.subtitleTrackChoice', { trackNumber: value + 1 }),
-            }))}
-        />
-    );
-}
-
 export default function Statistics({
     mediaId,
     dictionaryProvider,
@@ -103,7 +81,7 @@ export default function Statistics({
     const [mediaInfo, setMediaInfo] = useState<MediaInfo>();
     const [statisticsSnapshot, setStatisticsSnapshot] = useState<DictionaryStatisticsSnapshot>();
     const [statisticsSnapshotLoaded, setStatisticsSnapshotLoaded] = useState(false);
-    const [selectedTrackSnapshotIndex, setSelectedTrackSnapshotIndex] = useState<number>(0);
+    const [selectedTrack, setSelectedTrack] = useState<number>();
     const [generationRequested, setGenerationRequested] = useState(false);
     const [selectedRewatchesByTrack, setSelectedRewatchesByTrack] = useState<Record<number, number>>({});
     const [rewatchProjectionsByTrack, setRewatchProjectionsByTrack] =
@@ -132,7 +110,7 @@ export default function Statistics({
         setMediaInfo(undefined);
         setStatisticsSnapshot(undefined);
         setStatisticsSnapshotLoaded(false);
-        setSelectedTrackSnapshotIndex(0);
+        setSelectedTrack(undefined);
         setSelectedRewatchesByTrack({});
         setRewatchProjectionsByTrack({});
     }, [mediaId]);
@@ -153,6 +131,13 @@ export default function Statistics({
                         mediaInfoFetcher(snapshot.mediaId).then(setMediaInfo);
                     } else {
                         setMediaInfo(undefined);
+                    }
+                    // Disabled dictionaries leave gaps in the subtitle track numbers.
+                    // Keep the learner's track when another dictionary disappears.
+                    if (snapshot.snapshots.length > 0) {
+                        setSelectedTrack((track) =>
+                            snapshot.snapshots.some((row) => row.track === track) ? track : snapshot.snapshots[0].track
+                        );
                     }
                     setStatisticsSnapshot(snapshot);
                     setStatisticsSnapshotLoaded(true);
@@ -221,7 +206,7 @@ export default function Statistics({
         () => settings.dictionaryTracks.some((dt) => dictionaryTrackEnabled(dt)),
         [settings]
     );
-    const trackSnapshot = trackSnapshots?.[selectedTrackSnapshotIndex];
+    const trackSnapshot = trackSnapshots?.find((row) => row.track === selectedTrack) ?? trackSnapshots?.[0];
 
     return (
         <Paper
@@ -297,11 +282,14 @@ export default function Statistics({
                     >
                         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1, pt: 0.5, flexGrow: 1 }}>
                             {mediaInfo?.sourceString && <Typography variant="h5">{mediaInfo?.sourceString}</Typography>}
-                            {trackSnapshots.length > 0 && (
-                                <TrackSnapshotSelector
-                                    selectedIndex={selectedTrackSnapshotIndex}
-                                    onSelectedIndex={setSelectedTrackSnapshotIndex}
-                                    count={trackSnapshots.length}
+                            {trackSnapshot && (
+                                <StatisticsSelector<number>
+                                    selected={trackSnapshot.track}
+                                    onSelect={setSelectedTrack}
+                                    options={trackSnapshots.map(({ track }) => ({
+                                        value: track,
+                                        label: t('settings.subtitleTrackChoice', { trackNumber: track + 1 }),
+                                    }))}
                                 />
                             )}
                         </Box>
