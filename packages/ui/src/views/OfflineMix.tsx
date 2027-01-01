@@ -308,8 +308,9 @@ export default function OfflineMix({
         player.pause();
         move(index + 1);
       };
+      let checkingResume = false;
       const sample = (pausing: boolean) => {
-        if (!playIntent.current || !permitted()) return;
+        if (checkingResume || !playIntent.current || !permitted()) return;
         const ms = Math.round(player.currentTime * 1000);
         if (ms >= clip.end) {
           complete();
@@ -323,13 +324,14 @@ export default function OfflineMix({
       };
       const tick = () => sample(false);
       const onEnded = () => {
-        if (!playIntent.current) return;
+        if (checkingResume || !playIntent.current) return;
         if (Math.round(player.currentTime * 1000) + 80 < clip.end)
           handleError();
         else complete();
       };
       let started = false;
       const onPause = () => {
+        if (checkingResume) return;
         if (!active() || !player.paused || player.ended) return;
         started = true;
         sample(true);
@@ -352,14 +354,17 @@ export default function OfflineMix({
         const startPlaying = () => {
           if (!permitted()) return;
           const id = ++playRequest;
+          checkingResume = started;
           run(true);
           const begin = () => {
             if (!playIntent.current || id !== playRequest || !permitted())
               return;
-            // An EOF queued before Pause can arrive after the saved cursor.
-            if (player.ended)
-              player.currentTime =
-                (clip.start + latest.current.position.offset) / 1000;
+            // Late events from before Pause can outlive the access check.
+            const cursor = clip.start + latest.current.position.offset;
+            const moved = Math.round(player.currentTime * 1000) !== cursor;
+            if (player.ended || (checkingResume && moved))
+              player.currentTime = cursor / 1000;
+            checkingResume = false;
             void player.play().then(
               () => {
                 started = true;
@@ -377,6 +382,8 @@ export default function OfflineMix({
         start.current = startPlaying;
         pause.current = () => {
           sample(true);
+          checkingResume = false;
+          playRequest++;
           run(false);
           player.pause();
         };

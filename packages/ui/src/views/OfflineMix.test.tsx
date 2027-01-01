@@ -369,6 +369,34 @@ it("discards a pending access check after another pause", async () => {
   expect(button("Play mix")).toBeTruthy();
 });
 
+it("keeps the paused cursor during a pending resume check", async () => {
+  restore([clip, next], 600);
+  open();
+  await start();
+  fireEvent.click(button("Pause mix"));
+  let release!: () => void;
+  vi.mocked(verifyMixSource).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        release = () => resolve(copy.sidecar);
+      }),
+  );
+  fireEvent.click(button("Play mix"));
+  act(() => {
+    browser.currentTime = 4;
+    Object.defineProperty(browser, "ended", { value: true });
+    browser.dispatchEvent(new Event("timeupdate"));
+    browser.dispatchEvent(new Event("ended"));
+  });
+  expect(JSON.parse(localStorage.getItem(key)!).position).toEqual({
+    index: 0,
+    offset: 600,
+  });
+  await act(async () => release());
+  expect(browser.currentTime).toBe(1.6);
+  expect(browser.play).toHaveBeenCalledTimes(2);
+});
+
 it("rechecks a cached recording before playing the next clip", async () => {
   restore([clip, next]);
   open();
