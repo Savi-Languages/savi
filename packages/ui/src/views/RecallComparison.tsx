@@ -55,6 +55,7 @@ export default function RecallComparison({
   stop,
   source,
 }: Props) {
+  const [visible, reveal] = useState<number>();
   const [expanded, expand] = useState<number>();
   if (session.owner !== learnerKey()) return null;
   const base = marks[0];
@@ -104,32 +105,30 @@ export default function RecallComparison({
       {complete && (
         <>
           <h3>Sampled lines</h3>
-          {source && <p>{source}</p>}
+          <p>Replay without captions. Your answers stay the same.</p>
           <p>
             This small sample may miss changes elsewhere. It can’t show which
             episode or practice caused a change.
           </p>
-          {rows.some((r) => r.gains.some((g) => g.length)) && (
-            <p>
-              Highlighted words moved from below 50% to above 50% estimated
-              recognition after review on this device.
-            </p>
-          )}
           {rows.map(({ sample, line, pair, current, missed, gains }, i) => (
             <article key={sample.cue}>
               <button
                 className="coast-sheet-row"
-                onClick={() => replay(sample.cue)}
+                onClick={() => {
+                  reveal(undefined);
+                  expand(undefined);
+                  replay(sample.cue);
+                }}
               >
                 <span>
                   Replay line {i + 1} · {formatDuration(line.startMs)}
                   {missed && " · Needs practice"}
                 </span>
               </button>
-              <p lang={lang}>{line.text}</p>
               {modes.map((mode, j) => {
                 const values = pair(mode);
-                if (!values.length && !gains[j].length) return null;
+                const gained = visible === i && gains[j].length > 0;
+                if (!values.length && !gained) return null;
                 return (
                   <div key={mode}>
                     <p>
@@ -138,7 +137,7 @@ export default function RecallComparison({
                         ? difference(values)
                         : "No comparable line estimate"}
                     </p>
-                    {gains[j].length > 0 && (
+                    {gained && (
                       <p>
                         New recognition estimate ·{" "}
                         <mark lang={lang}>{gains[j].join(" · ")}</mark>
@@ -147,7 +146,29 @@ export default function RecallComparison({
                   </div>
                 );
               })}
-              {!!current.terms.length && (
+              <button
+                className="coast-sheet-row"
+                aria-expanded={visible === i}
+                onClick={() => {
+                  expand(undefined);
+                  reveal(visible === i ? undefined : i);
+                }}
+              >
+                {visible === i ? "Hide" : "Show"} text for line {i + 1}
+              </button>
+              {visible === i && (
+                <>
+                  <p lang={lang}>{line.text}</p>
+                  {source && <small>{source}</small>}
+                  {gains.some((g) => g.length) && (
+                    <small>
+                      Highlighted words moved from below 50% to above 50%
+                      estimated recognition after review on this device.
+                    </small>
+                  )}
+                </>
+              )}
+              {visible === i && !!current.terms.length && (
                 <button
                   className="coast-sheet-row"
                   aria-expanded={expanded === i}
@@ -159,7 +180,7 @@ export default function RecallComparison({
                   {expanded === i ? "Hide" : "Find"} practice examples
                 </button>
               )}
-              {expanded === i && (
+              {visible === i && expanded === i && (
                 <Suspense fallback={<p role="status">Opening examples…</p>}>
                   <RecallExamples
                     owner={session.owner}

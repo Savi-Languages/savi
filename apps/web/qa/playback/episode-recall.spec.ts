@@ -77,8 +77,15 @@ test("plays the sampled audio before revealing the reading cue", async ({
   await yes.click();
   await expect(dialog.getByText(/listening · 1 of 2/)).toBeVisible();
   await expect(dialog.getByText(/reading · 2 of 2/)).toBeVisible();
+  await expect(dialog.locator("[lang],mark")).toHaveCount(0);
+  await dialog.getByText("Show text for line 1").press("Enter");
+  await expect(dialog.locator("[lang]")).toContainText("猫");
+  await expect(dialog.getByText(/雨/)).toHaveCount(0);
   await dialog.getByText(/Replay line 1/).click();
+  await expect(dialog.locator("[lang],mark")).toHaveCount(0);
   await expect.poll(() => audio.evaluate(stoppedAt, 1)).toBe(true);
+  await expect(dialog.getByText(/listening · 1 of 2/)).toBeVisible();
+  await expect(dialog.getByText(/reading · 2 of 2/)).toBeVisible();
 });
 
 test("recall hides the cue and resumes a skipped stage", async ({
@@ -183,6 +190,9 @@ test("compares a saved first view after two days of word review", async ({
   await expect(dialog.getByText(/small sample/)).toBeVisible();
   const first = dialog.getByRole("article").first();
   await expect(first.getByText(/reading · 17% → 64%/)).toBeVisible();
+  await expect(dialog.getByText(/Synthetic · 海辺|猫|雨/)).toHaveCount(0);
+  await expect(dialog.locator("[lang],mark")).toHaveCount(0);
+  await first.getByText("Show text for line 1").press("Enter");
   await expect(first.locator("mark")).toHaveText("猫");
   await first.getByText("Find practice examples").press("Enter");
   const example = first.getByRole("button", { name: "猫 · cat" });
@@ -200,4 +210,11 @@ test("compares a saved first view after two days of word review", async ({
   await expect(history.getByRole("button", { name: "Read" })).toBeEnabled();
   await page.keyboard.press("Escape");
   await expect(dialog.getByText(/Replay line 1/)).toBeVisible();
+  await first.getByText("Hide text for line 1").press("Enter");
+  await expect(dialog.getByText(/Synthetic · 海辺|猫|雨|cat/)).toHaveCount(0);
+  await expect(example).toHaveCount(0);
+  await expect(dialog.locator("[lang],mark")).toHaveCount(0);
+  await expect(dialog.getByText("reading · 2 of 2 after 2 days")).toBeVisible();
+  await first.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: info.outputPath("hidden.png") });
 });

@@ -53,7 +53,7 @@ export function firstView(
   return { slot: 0, at: now, anchor: now, samples, result: null };
 }
 
-function baselineId(base: Mark) {
+export function baselineId(base: Mark) {
   return JSON.stringify([
     base.anchor,
     base.samples.map((s) => [s.cue, s.listening, s.reading]),

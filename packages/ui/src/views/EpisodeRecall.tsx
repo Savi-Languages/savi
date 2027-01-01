@@ -1,6 +1,7 @@
 import "../coast/episode-recall.css";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
+  baselineId,
   nextAttempt,
   recallStats,
   type RecallSession,
@@ -46,7 +47,12 @@ export default function EpisodeRecall({
   const [retry, reload] = useState(0);
   const base = marks[0];
   const next = nextAttempt(marks);
-  const attemptId = next?.id;
+  const baseline = baselineId(base);
+  const attemptId = next?.id ?? baseline;
+  function current() {
+    const live = session.read();
+    return (nextAttempt(live)?.id ?? baselineId(live[0])) === attemptId;
+  }
   useLayoutEffect(() => {
     setHeard(undefined);
     setWaiting(false);
@@ -77,14 +83,14 @@ export default function EpisodeRecall({
     fail(false);
     setHeard(undefined);
     try {
-      if (nextAttempt(session.read())?.id !== attemptId) return close();
+      if (!current()) return close();
       if (!next) return await play(lines[cue]);
       setWaiting(true);
       await play(lines[cue], () => {
         if (request !== playback.current) return;
         setWaiting(false);
         try {
-          if (nextAttempt(session.read())?.id !== attemptId) return close();
+          if (!current()) return close();
           setHeard(attemptId);
         } catch {
           close();
@@ -130,7 +136,7 @@ export default function EpisodeRecall({
                       " of " +
                       n +
                       " after " +
-                      times.map(elapsed).join(", ")
+                      [...new Set(times.map(elapsed))].join(", ")
                     : "No answers"}
                 </p>
               );
@@ -140,6 +146,7 @@ export default function EpisodeRecall({
         {!started || !next ? (
           <>
             <RecallComparison
+              key={baseline}
               marks={marks}
               session={session}
               lines={lines}
@@ -199,7 +206,11 @@ export default function EpisodeRecall({
           </>
         )}
         {failed && (
-          <p role="alert">Audio unavailable. Retry or skip the line.</p>
+          <p role="alert">
+            {next
+              ? "Audio unavailable. Retry or skip the line."
+              : "Audio unavailable. Replay the line to try again."}
+          </p>
         )}
         <small role="status">{status}</small>
         {status.includes("pending") && (

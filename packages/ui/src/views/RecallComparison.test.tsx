@@ -68,17 +68,18 @@ function finish(session: RecallSession) {
     session.append(nextAttempt(session.read())!.id, i !== 2);
   }
 }
-async function show(session: RecallSession) {
+async function show(session: RecallSession, close = vi.fn()) {
   const play = vi.fn().mockResolvedValue(undefined);
   await act(async () => {
     render(
       <EpisodeRecall
         session={session}
+        source={sidecar.title}
         lines={sidecar.lines}
         lang="ja"
         play={play}
         stop={vi.fn()}
-        close={vi.fn()}
+        close={close}
       />,
     );
   });
@@ -102,6 +103,73 @@ async function review() {
   return session;
 }
 
+function showLine(n: number) {
+  fireEvent.click(screen.getByText("Show text for line " + n));
+}
+
+it("replays without revealing any words or changing grades", async () => {
+  const session = await review();
+  finish(session);
+  const original = session.read();
+  const play = await show(session);
+  const hidden = () => {
+    expect(screen.queryByText(/電車|駅|雨|Synthetic commute/)).toBeNull();
+    expect(document.querySelector(".coast-recall [lang], mark")).toBeNull();
+    expect(screen.queryByText(/practice examples/)).toBeNull();
+  };
+  hidden();
+  expect(screen.getByText(/Replay line 2/).textContent).toMatch(
+    /Needs practice/,
+  );
+  showLine(1);
+  expect(screen.getByText("電車", { selector: "mark" })).toBeTruthy();
+  expect(screen.getByText("Synthetic commute")).toBeTruthy();
+  expect(screen.queryByText(/駅|雨/)).toBeNull();
+  await act(async () => {
+    fireEvent.click(screen.getByText(/Replay line 2/));
+  });
+  hidden();
+  expect(play).toHaveBeenCalledWith(sidecar.lines[1]);
+  showLine(2);
+  expect(screen.getByText("駅")).toBeTruthy();
+  showLine(3);
+  expect(screen.queryByText("駅")).toBeNull();
+  expect(screen.getByText("雨")).toBeTruthy();
+  fireEvent.click(screen.getByText("Hide text for line 3"));
+  hidden();
+  expect(session.read()).toEqual(original);
+  expect(screen.queryByText("Yes")).toBeNull();
+});
+
+it("rejects a completed replay after another device wins", async () => {
+  const session = await review();
+  finish(session);
+  const close = vi.fn();
+  const play = await show(session, close);
+  const [base, ...answers] = session.read();
+  const winner = {
+    ...base,
+    samples: base.samples.slice(1),
+  };
+  const remote = [winner, ...answers.slice(0, 4)];
+  vi.mocked(api.postJson).mockResolvedValueOnce(remote);
+  expect((await session.sync()).marks).toEqual(remote);
+  await act(async () => {
+    fireEvent.click(screen.getByText(/Replay line 1/));
+  });
+  expect(play).not.toHaveBeenCalled();
+  expect(close).toHaveBeenCalledOnce();
+  expect(session.read()).toEqual(remote);
+});
+
+it("groups identical elapsed times without losing the counts", async () => {
+  const session = await review();
+  finish(session);
+  await show(session);
+  expect(screen.getByText("reading · 3 of 3 after 2 days")).toBeTruthy();
+  expect(screen.getByText("listening · 2 of 3 after 2 days")).toBeTruthy();
+});
+
 it("shows improved, weaker and stable lines after two days", async () => {
   const session = await review();
   await show(session);
@@ -114,7 +182,9 @@ it("shows improved, weaker and stable lines after two days", async () => {
   expect(screen.getByText(/reading · 17% → 64%/)).toBeTruthy();
   expect(screen.getByText(/reading · 83% → 36%/)).toBeTruthy();
   expect(screen.getByText(/reading · 52% → 52%/)).toBeTruthy();
+  showLine(1);
   expect(screen.getByText("電車", { selector: "mark" })).toBeTruthy();
+  showLine(2);
   expect(screen.queryByText("駅", { selector: "mark" })).toBeNull();
   expect(screen.getByText(/small sample/i)).toBeTruthy();
   await act(async () => fireEvent.click(screen.getByText(/Replay line 3/)));
@@ -131,6 +201,7 @@ it("labels a missing first estimate on an old source", async () => {
   expect(
     screen.getAllByText(/first estimate unavailable/i).length,
   ).toBeGreaterThan(0);
+  showLine(1);
   expect(document.querySelector("mark")).toBeNull();
 });
 
@@ -173,6 +244,7 @@ it("keeps legacy lines without backfilling scores", async () => {
   finish(again);
   await show(again);
   expect(screen.getByText(/reading · 17% → 64%/)).toBeTruthy();
+  showLine(1);
   expect(document.querySelector("mark")).toBeNull();
   expect(localStorage.getItem(localKey(again))).toBeNull();
 });
@@ -195,6 +267,7 @@ it("rejects corrupt scores and changed token sets", async () => {
   finish(session);
   await show(session);
   expect(screen.getByText(/reading · No comparable estimate/)).toBeTruthy();
+  showLine(1);
   expect(document.querySelector("mark")).toBeNull();
   expect(screen.queryByText(/17% → 64%/)).toBeNull();
   expect(screen.getByText(/Replay line 1/)).toBeTruthy();
@@ -224,11 +297,13 @@ it("tracks a later listening check independently of reading", async () => {
   finish(session);
   await show(session);
   expect(screen.getAllByText(/listening · 39% → 56%/)).toHaveLength(2);
+  showLine(1);
   expect(screen.getByText("電車", { selector: "mark" })).toBeTruthy();
   cleanup();
   observe(owner, ["電車"], "listening", "episodeMiss", clock + 3 * day);
   time.mockReturnValue(clock + 3 * day);
   await show(session);
+  showLine(1);
   expect(document.querySelector("mark")).toBeNull();
 });
 
@@ -245,5 +320,6 @@ it("requires a new review in the same skill to highlight a word", async () => {
   finish(session);
   await show(session);
   expect(screen.getAllByText(/reading · 42% → 5/).length).toBeGreaterThan(0);
+  showLine(1);
   expect(document.querySelector("mark")).toBeNull();
 });
