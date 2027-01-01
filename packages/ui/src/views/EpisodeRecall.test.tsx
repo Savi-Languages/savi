@@ -10,8 +10,10 @@ import {
 import { webcrypto } from "node:crypto";
 import { api } from "../lib/instances";
 import { learnerKey, observe } from "../lib/localEvidence";
+import { buildEpisodeReading } from "../lib/episodeReading";
 import {
   firstView,
+  readingRecallAfter,
   listeningChecks,
   recallSession,
   recallStats,
@@ -99,6 +101,76 @@ it("keys by exact source and transcript timing, not title", async () => {
     await recallKey(ep, { ...s, lines: [{ ...line, startMs: 51 }] }),
   ).not.toBe(key);
 });
+it("links only later listening checks to the exact saved lines", async () => {
+  vi.stubGlobal("crypto", webcrypto);
+  const ep = {
+    id: "lake",
+    title: "Lake",
+    lang: "ja",
+    source: "daemon",
+  } as LibraryEpisode;
+  const copy = {
+    ...s,
+    lines: [
+      line,
+      {
+        ...line,
+        index: 13,
+        text: "雨",
+        sourceStartMs: 1100,
+        startMs: 1100,
+        endMs: 2100,
+      },
+    ],
+  };
+  const doc = await buildEpisodeReading(ep, copy, null, null);
+  const check = (after: number, until = 80) =>
+    readingRecallAfter(owner(), doc, after, until);
+  expect(await check(1)).toBeUndefined();
+  expect(localStorage.length).toBe(0);
+  const session = recallSession(
+    owner(),
+    await recallKey(ep, copy),
+    firstView(copy, false, 10),
+    2,
+  );
+  answer(session, null, 20);
+  answer(session, true, 30);
+  expect(await check(10)).toBeUndefined();
+  answer(session, false, 40);
+  expect(await check(39)).toEqual({ at: 40, result: false });
+  expect(await check(40)).toBeUndefined();
+  expect(await check(20, 39)).toBeUndefined();
+  doc.sentences[1].text = "雪";
+  expect(await check(39)).toBeUndefined();
+  doc.sentences[1].text = "雨";
+  doc.sentences[1].startMs = 1101;
+  expect(await check(39)).toBeUndefined();
+  doc.sentences[1].startMs = 1100;
+  const pending = check(39);
+  Object.assign(api, { token: "dev:elsewhere" });
+  await expect(pending).rejects.toThrow("Account changed");
+  expect(await check(39)).toBeUndefined();
+  expect(api.postJson).not.toHaveBeenCalled();
+});
+
+it("treats blocked local recall storage as missing evidence", async () => {
+  vi.stubGlobal("crypto", webcrypto);
+  const ep = { id: "a", title: "Lake", lang: "ja" } as LibraryEpisode;
+  const doc = await buildEpisodeReading(ep, s, null, null);
+  const blocked = vi
+    .spyOn(Storage.prototype, "getItem")
+    .mockImplementation(() => {
+      throw new DOMException("Blocked", "SecurityError");
+    });
+  try {
+    expect(await listeningChecks(owner(), ep, s)).toEqual(new Map());
+    expect(await readingRecallAfter(owner(), doc, 12)).toBeUndefined();
+  } finally {
+    blocked.mockRestore();
+  }
+});
+
 it("reads listening checks without recording a new view", async () => {
   vi.stubGlobal("crypto", webcrypto);
   const ep = { id: "original", lang: "ja" } as LibraryEpisode;

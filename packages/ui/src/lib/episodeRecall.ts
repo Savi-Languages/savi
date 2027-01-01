@@ -1,4 +1,5 @@
 import { readingDigest, readingEpisodeKey } from "./episodeReading";
+import { hasAudioTiming, type ReadingDocument } from "./reading";
 import type { LibraryEpisode } from "./driveLibrary";
 import { isSpokenCaption } from "./captionDialogue";
 import { api } from "./instances";
@@ -87,12 +88,19 @@ export function recallStats(marks: Mark[], mode: Mode) {
 }
 
 export function recallKey(ep: LibraryEpisode, s: Sidecar) {
-  return readingDigest([
-    "episodeRecall1",
+  return transcriptKey(
     readingEpisodeKey(ep),
     ep.lang ?? s.lang,
     s.lines.map((l) => [l.index, l.startMs, l.endMs, l.text]),
-  ]);
+  );
+}
+
+function transcriptKey(
+  episode: string,
+  language: Sidecar["lang"],
+  lines: [number, number, number, string][],
+) {
+  return readingDigest(["episodeRecall1", episode, language, lines]);
 }
 
 const syncing = new Map<string, Promise<Snapshot>>();
@@ -147,28 +155,55 @@ function recallCache(owner: string, key: string, size: number) {
   return { cache, local, guard, valid };
 }
 
-// Reading evidence for a mix must never create a first view, grade a line
-// or upload results. Odd slots are listening, even slots are reading.
+// Evidence lookups never create a first view, grade a line or upload results.
+function savedMarks(owner: string, key: string, count: number): Mark[] {
+  const { cache, guard, valid } = recallCache(owner, key, count);
+  guard();
+  try {
+    const raw = localStorage.getItem(cache);
+    return raw ? valid(JSON.parse(raw)) : [];
+  } catch {
+    return [];
+  }
+}
+
+// Match the player's exact episode, language, cue sequence, text and timing.
+// A subtitle track without the same captured lines cannot supply evidence.
+export async function readingRecallAfter(
+  owner: string,
+  doc: ReadingDocument,
+  after: number,
+  until = Date.now(),
+) {
+  if (!doc.source || !Number.isSafeInteger(after) || after >= until) return;
+  const lines: [number, number, number, string][] = [];
+  for (const line of doc.sentences) {
+    const { sourceCue, startMs, endMs } = line;
+    if (
+      sourceCue &&
+      startMs !== undefined &&
+      endMs !== undefined &&
+      hasAudioTiming(line)
+    )
+      lines.push([sourceCue.index, startMs, endMs, line.text]);
+  }
+  if (!lines.length) return;
+  const key = await transcriptKey(doc.source.episodeKey, doc.lang, lines);
+  const marks = savedMarks(owner, key, lines.length);
+  for (const { slot, at, result } of marks) {
+    if (slot % 2 === 1 && result !== null && at > after && at <= until)
+      return { at, result };
+  }
+}
+
+// Odd slots are listening, even slots are reading.
 export async function listeningChecks(
   owner: string,
   ep: LibraryEpisode,
   s: Sidecar,
 ) {
-  const { cache, guard, valid } = recallCache(
-    owner,
-    await recallKey(ep, s),
-    s.lines.length,
-  );
-  guard();
+  const marks = savedMarks(owner, await recallKey(ep, s), s.lines.length);
   const checks = new Map<number, boolean>();
-  const raw = localStorage.getItem(cache);
-  if (!raw) return checks;
-  let marks: Mark[];
-  try {
-    marks = valid(JSON.parse(raw));
-  } catch {
-    return checks;
-  }
   for (const mark of marks) {
     if (mark.slot % 2 === 1 && mark.result !== null) {
       const sample = marks[0].samples[(mark.slot - 1) / 2];
