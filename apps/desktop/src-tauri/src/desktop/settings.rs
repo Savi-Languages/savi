@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "model_file.rs"]
+mod model_file;
+
 /// Daemon settings persisted in the app config dir. First run generates a
 /// token and sensible paths; users edit the JSON to add TLS cert paths
 /// (scripts/operations/setup-tls.sh) or point at a player build.
@@ -76,11 +79,6 @@ fn download_model(
     if let Some(parent) = dest.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    // Write beside the target, then rename. The daemon polls for the FINAL
-    // name, so an interrupted download is never visible under it — without
-    // this, a half-written file would look like a valid model forever and
-    // ambient would fail on every start with a confusing whisper error.
-    let part = dest.with_extension("part");
     eprintln!(
         "savi: downloading whisper model (~466 MB, one time) → {}",
         dest.display()
@@ -91,33 +89,12 @@ fn download_model(
         .header("content-length")
         .and_then(|v| v.parse::<u64>().ok());
 
-    let mut reader = response.into_reader();
-    let mut file = std::fs::File::create(&part)?;
-    let written = std::io::copy(&mut reader, &mut file)?;
-    file.sync_all()?;
-    drop(file);
-
-    let fail = |msg: String| -> Box<dyn std::error::Error> {
-        let _ = std::fs::remove_file(&part);
-        msg.into()
-    };
-    if let Some(expected) = expected {
-        if written != expected {
-            return Err(fail(format!(
-                "truncated at {written} of {expected} bytes"
-            )));
-        }
-    }
-    // An HTML error page or a redirect stub would sail through the length
-    // check by agreeing with its own (tiny) content-length.
-    if written < WHISPER_MODEL_MIN_BYTES {
-        return Err(fail(format!(
-            "implausibly small ({written} bytes) — not a model"
-        )));
-    }
-
-    std::fs::rename(&part, dest)?;
-    Ok(written)
+    Ok(model_file::publish(
+        dest,
+        response.into_reader(),
+        expected,
+        WHISPER_MODEL_MIN_BYTES,
+    )?)
 }
 
 fn default_cloud_url() -> String {

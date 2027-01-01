@@ -41,6 +41,8 @@ tauri-plugin-dialog = "2"
 # One-time background fetch of the whisper model (the daemon stays
 # network-silent by design, so this lives in the shell).
 ureq = "2"
+# Stage model transfers beside the destination and clean up on failure.
+tempfile = "3.27.0"
 serde = { workspace = true }
 serde_json = { workspace = true }
 base64 = "0.22"
@@ -71,7 +73,5 @@ features = ["whisper-metal"]
 #   pnpm build:windows -- --features savi-daemon/whisper-vulkan
 
 [dev-dependencies]
-# Only the run-marker tests, which need a scratch config dir.
-tempfile = "3.27.0"
 # Mock daemon + cloud servers for the drain-cycle tests (cloud_sync.rs).
 axum = { workspace = true }
