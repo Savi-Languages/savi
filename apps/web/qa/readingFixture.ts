@@ -196,8 +196,14 @@ export function createReadingQaFixture() {
         }),
       )
     : [];
-  let settings: Record<string, { value: unknown; updatedAtMs: number }> =
-    JSON.parse(localStorage.getItem("savi.qa.reading.settings") ?? "{}");
+  let settings: Record<
+    string,
+    {
+      value: unknown;
+      updatedAtMs: number;
+      version?: number;
+    }
+  > = JSON.parse(localStorage.getItem("savi.qa.reading.settings") ?? "{}");
   const items: unknown[] = [];
   const wordHistory = fixtureOptions.has("wordHistory");
   const firstEncounter = Date.UTC(2025, 4, 14, 12);

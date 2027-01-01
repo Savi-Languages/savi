@@ -307,12 +307,13 @@ impl_store_backends! {
         }
         memory_accounts, postgres_preferences {
             settings(user_id: &str) -> Result<BTreeMap<String, SettingRow>>;
-            put_setting(
+            write_setting(
                 user_id: &str,
                 key: &str,
                 value: Json,
                 updated_at_ms: i64,
-            ) -> Result<SettingRow>;
+                expected_version: Option<i64>,
+            ) -> Result<Option<SettingRow>>;
             recall(
                 user: &str,
                 key: &str,

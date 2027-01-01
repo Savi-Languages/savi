@@ -58,6 +58,7 @@ See [background vocabulary preparation](./review-preparation.md) for the worker 
 | `PUT` | `/v2/reading/{id}` | Save Reading progress with optimistic version checks. | [reading.md](./reading.md) |
 | `GET` | `/v2/reading/{id}/evidence` | Analyze a bounded passage page against current learning evidence. | [reading.md](./reading.md) |
 | `GET` | `/v2/settings` | All mutable per-user settings (LWW), e.g. `audioSync`. | [get-settings.md](./get-settings.md) |
+| `PUT` | `/v2/settings/{key}/if-version` | Save a mix only at the confirmed version. | [Conditional save](./put-settings-key-if-version.md) |
 | `PUT` | `/v2/settings/{key}` | Last-write-wins upsert of one setting; returns the winning row. | [put-settings-key.md](./put-settings-key.md) |
 | `GET` | `/v2/playback-positions/{episodeKey}` | Where the user left one re-listen episode (`null` = none). Key = SHA-256 hex. | [get-playback-positions-episode-key.md](./get-playback-positions-episode-key.md) |
 | `PUT` | `/v2/playback-positions/{episodeKey}` | Last-write-wins upsert of a resume point; returns the winning row. | [put-playback-positions-episode-key.md](./put-playback-positions-episode-key.md) |

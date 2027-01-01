@@ -1,6 +1,42 @@
 use super::fixtures::connect;
 use super::*;
 
+#[tokio::test]
+async fn offline_mix_concurrent_saves_on_independent_connections() {
+    let Some(left) = connect().await else {
+        eprintln!("DATABASE_URL unset — skipping mix settings test");
+        return;
+    };
+    let right = connect().await.unwrap();
+    let user = format!("itest-mix-{}", uuid::Uuid::new_v4());
+    let key = "offlineMix1_1234567890abcdef12345678";
+    for version in [0, 1] {
+        let (a, b) = tokio::join!(
+            left.write_setting(&user, key, "left".into(), 25, Some(version)),
+            right.write_setting(&user, key, "right".into(), 25, Some(version)),
+        );
+        let rows: Vec<_> =
+            [a.unwrap(), b.unwrap()].into_iter().flatten().collect();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].version, version + 1);
+        let current = left.settings(&user).await.unwrap();
+        assert_eq!(current[key].version, version + 1);
+        assert_eq!(current[key].value, rows[0].value);
+    }
+    // An ordinary update also invalidates a pending confirmation.
+    let legacy = left
+        .put_setting(&user, key, "legacy".into(), 26)
+        .await
+        .unwrap();
+    assert_eq!(legacy.version, 3);
+    let stale = right
+        .write_setting(&user, key, "stale".into(), 100, Some(2))
+        .await
+        .unwrap();
+    assert!(stale.is_none());
+    assert_eq!(right.settings(&user).await.unwrap()[key].value, "legacy");
+}
+
 /// SV-16 Part B: settings decompose into typed scalar rows and reassemble on
 /// read, with atomic top-key-level LWW — all through the real Postgres SQL.
 #[tokio::test]

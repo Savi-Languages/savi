@@ -543,7 +543,22 @@ pub trait Store: Send + Sync {
         key: &str,
         value: serde_json::Value,
         updated_at_ms: i64,
-    ) -> anyhow::Result<SettingRow>;
+    ) -> anyhow::Result<SettingRow> {
+        self.write_setting(user_id, key, value, updated_at_ms, None)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("missing winning setting"))
+    }
+
+    /// When a version is supplied, check it and the timestamp under the
+    /// same lock as the write. Zero means create only. None on conflict.
+    async fn write_setting(
+        &self,
+        user_id: &str,
+        key: &str,
+        value: serde_json::Value,
+        updated_at_ms: i64,
+        expected_version: Option<i64>,
+    ) -> anyhow::Result<Option<SettingRow>>;
 
     /// INSERT once per sample. Reads after conflicts return the same winner.
     async fn recall(

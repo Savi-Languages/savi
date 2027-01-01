@@ -285,6 +285,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         // devices.
         .route("/v2/settings", get(routes::get_settings))
         .route("/v2/settings/{key}", put(routes::put_setting))
+        .route(
+            "/v2/settings/{key}/if-version",
+            put(routes::put_setting_if_version),
+        )
         // Per-episode re-listen resume points (LWW, like settings) — so the
         // phone picks up where the desktop stopped, and vice versa.
         .route(

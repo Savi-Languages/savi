@@ -32,20 +32,13 @@ fn valid_setting_key(key: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
 }
 
-/// `PUT /v2/settings/{key}` — last-write-wins upsert. Always answers with the
-/// winning row, so a client that lost the race converges without a re-fetch.
-pub async fn put_setting(
-    State(state): State<Arc<AppState>>,
-    AuthUser(user): AuthUser,
-    Path(key): Path<String>,
-    Json(body): Json<PutSettingBody>,
-) -> ApiResult<Json<SettingRow>> {
-    if !valid_setting_key(&key) {
+fn validate_setting(key: &str, value: &serde_json::Value) -> ApiResult<()> {
+    if !valid_setting_key(key) {
         return Err(ApiError::bad_request("invalid setting key"));
     }
     // Cap the value size: settings are small config objects, not blob storage.
     const MAX_VALUE_BYTES: usize = 16 * 1024;
-    if serde_json::to_vec(&body.value)
+    if serde_json::to_vec(value)
         .map(|v| v.len())
         .unwrap_or(usize::MAX)
         > MAX_VALUE_BYTES
@@ -54,6 +47,18 @@ pub async fn put_setting(
             "setting value too large (16 KiB max)",
         ));
     }
+    Ok(())
+}
+
+/// `PUT /v2/settings/{key}` — last-write-wins upsert. Always answers with the
+/// winning row, so a client that lost the race converges without a re-fetch.
+pub async fn put_setting(
+    State(state): State<Arc<AppState>>,
+    AuthUser(user): AuthUser,
+    Path(key): Path<String>,
+    Json(body): Json<PutSettingBody>,
+) -> ApiResult<Json<SettingRow>> {
+    validate_setting(&key, &body.value)?;
     let row = state
         .store
         .put_setting(&user, &key, body.value, body.updated_at_ms)
@@ -61,6 +66,49 @@ pub async fn put_setting(
     if key == "saviRecordedHistoryComplete" {
         state.reading_evidence_cache.invalidate_user(&user);
     }
+    Ok(Json(row))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConditionalSettingBody {
+    expected_version: i64,
+    value: String,
+    updated_at_ms: i64,
+}
+
+/// A new route prevents an older server from silently treating a
+/// conditional offline mix save as an unconditional replacement.
+pub async fn put_setting_if_version(
+    State(state): State<Arc<AppState>>,
+    AuthUser(user): AuthUser,
+    Path(key): Path<String>,
+    Json(body): Json<ConditionalSettingBody>,
+) -> ApiResult<Json<SettingRow>> {
+    let mix = key.strip_prefix("offlineMix1_").is_some_and(|suffix| {
+        suffix.len() == 24 && suffix.bytes().all(|b| b.is_ascii_hexdigit())
+    });
+    if !mix || body.expected_version < 0 || body.value.is_empty() {
+        return Err(ApiError::bad_request("invalid conditional mix save"));
+    }
+    let value = serde_json::Value::String(body.value);
+    validate_setting(&key, &value)?;
+    let row = state
+        .store
+        .write_setting(
+            &user,
+            &key,
+            value,
+            body.updated_at_ms,
+            Some(body.expected_version),
+        )
+        .await?
+        .ok_or_else(|| {
+            ApiError::new(
+                axum::http::StatusCode::CONFLICT,
+                "The account mix changed. Check it again.",
+            )
+        })?;
     Ok(Json(row))
 }
 

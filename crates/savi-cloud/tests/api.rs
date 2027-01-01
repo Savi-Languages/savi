@@ -34,6 +34,8 @@ mod gloss_suppression;
 mod heard;
 #[path = "api/ingest.rs"]
 mod ingest;
+#[path = "api/offline_mix.rs"]
+mod offline_mix;
 #[path = "api/posters.rs"]
 mod posters;
 #[path = "api/practice.rs"]

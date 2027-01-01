@@ -151,10 +151,12 @@ export function cachedNativeFetch(transport: typeof fetch): typeof fetch {
       try {
         const apply = async () => {
           let settingsPatch: { key: string; value: string } | null = null;
+          const path = url.pathname.split("/");
           if (
             resource === "settings" &&
             req.method === "PUT" &&
-            url.pathname.split("/").length === 4
+            (path.length === 4 ||
+              (path.length === 5 && path[4] === "if-version"))
           ) {
             const key = group + (await digest(url.origin + "/v2/settings"));
             const { value } = await Preferences.get({ key });
@@ -162,9 +164,7 @@ export function cachedNativeFetch(transport: typeof fetch): typeof fetch {
               const snapshot = JSON.parse(value),
                 row = await response.clone().json();
               if (snapshot.settings && row && "value" in row) {
-                snapshot.settings[
-                  decodeURIComponent(url.pathname.split("/")[3])
-                ] = row;
+                snapshot.settings[decodeURIComponent(path[3])] = row;
                 settingsPatch = { key, value: JSON.stringify(snapshot) };
               }
             }

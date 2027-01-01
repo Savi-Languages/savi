@@ -40,6 +40,44 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
+it.each([404, 405, 409])(
+  "never falls back to an unconditional PUT on HTTP %i",
+  async (status) => {
+    const { api } = setup();
+    const calls: Request[] = [];
+    api.setFetchFn(async (input, init) => {
+      calls.push(new Request(input, init));
+      return response(status, { error: "Unsupported or stale" });
+    });
+    const key = "offlineMix1_1234567890abcdef12345678";
+    await expect(api.putSetting(key, "packed", 17, 0)).rejects.toMatchObject({
+      status,
+    });
+    expect(calls).toHaveLength(1);
+    expect(new URL(calls[0].url).pathname).toBe(
+      "/v2/settings/" + key + "/if-version",
+    );
+    expect(calls[0].method).toBe("PUT");
+    expect(await calls[0].json()).toEqual({
+      expectedVersion: 0,
+      value: "packed",
+      updatedAtMs: 17,
+    });
+  },
+);
+
+it("preserves ordinary settings requests", async () => {
+  const { api } = setup();
+  let request: Request | undefined;
+  api.setFetchFn(async (input, init) => {
+    request = new Request(input, init);
+    return response(200, { value: 12, version: 1, updatedAtMs: 3 });
+  });
+  await api.putSetting("daily", 12, 3);
+  expect(new URL(request!.url).pathname).toBe("/v2/settings/daily");
+  expect(await request!.json()).toEqual({ value: 12, updatedAtMs: 3 });
+});
+
 it(
   "shares concurrent reads and " + "briefly reuses successful settings",
   async () => {

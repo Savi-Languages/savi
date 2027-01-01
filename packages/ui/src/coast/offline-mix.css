@@ -6,14 +6,33 @@
   max-width: 42rem;
   overflow-wrap: anywhere;
 }
-.coast-mix > div:last-child {
+.coast-mix .mix-controls {
   display: flex;
   flex-wrap: wrap;
 }
-.coast-mix > div:last-child > button {
+.coast-mix .mix-controls > button,
+.coast-mix .mix-transfer button {
   flex: 1;
   min-height: 44px;
   color: var(--coast-focus);
+}
+.mix-transfer {
+  border-top: 1px solid var(--coast-line);
+  padding-block: 8px;
+}
+.mix-transfer summary {
+  cursor: pointer;
+  line-height: 1.5;
+  padding-block: 12px;
+  font-weight: 600;
+}
+.mix-transfer p {
+  line-height: 1.5;
+  margin-block: 8px;
+}
+.coast-mix .mix-transfer button {
+  width: 100%;
+  margin-block-start: 8px;
 }
 .coast-mix button:disabled {
   opacity: 0.55;

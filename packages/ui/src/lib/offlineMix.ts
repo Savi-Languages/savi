@@ -28,7 +28,7 @@ export type Mix = {
 };
 export type Cursor = { index: number; offset: number };
 export type SavedMix = { mix: Mix; position: Cursor };
-const maxClips = 500;
+export const maxClips = 500;
 export const lengthMs = (c: Clip) => c.end - c.start;
 export const mixStorage = (owner: string, lang: string) =>
   JSON.stringify(["soak.mix.1", owner, lang]);

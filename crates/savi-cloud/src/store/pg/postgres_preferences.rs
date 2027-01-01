@@ -31,16 +31,23 @@ pub(in crate::store) async fn settings(
         .collect())
 }
 
-pub(in crate::store) async fn put_setting(
+pub(in crate::store) async fn write_setting(
     store: &PgStore,
     user_id: &str,
     key: &str,
     value: serde_json::Value,
     updated_at_ms: i64,
-) -> anyhow::Result<SettingRow> {
+    expected_version: Option<i64>,
+) -> anyhow::Result<Option<SettingRow>> {
     store.deallocate_all().await?;
     let leaves = flatten(key, &value).map_err(|e| anyhow::anyhow!(e))?;
     let mut tx = store.pool.begin().await?;
+    // There is no row to lock on the first save. Serialize all writers of
+    // the same account and top-level setting before reading its revision.
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(format!("settings:{user_id}:{}", top_key_of(key)))
+        .execute(&mut *tx)
+        .await?;
     // Top-key-level LWW: the object's leaves are written atomically, so
     // the whole write applies iff its clock is >= the newest stored
     // leaf.
@@ -58,8 +65,13 @@ pub(in crate::store) async fn put_setting(
     let max_ts: i64 = meta.get("max_ts");
     let max_ver: i64 = meta.get("max_ver");
     let n: i64 = meta.get("n");
+    let apply = n == 0 || updated_at_ms >= max_ts;
+    if expected_version.is_some_and(|v| v != max_ver || !apply) {
+        tx.rollback().await?;
+        return Ok(None);
+    }
     let new_version = max_ver + 1;
-    if n == 0 || updated_at_ms >= max_ts {
+    if apply {
         sqlx::query(
             "DELETE FROM settings WHERE user_id = $1 AND (key = $2 OR \
                  starts_with(key, $2 || '.'))",
@@ -97,12 +109,12 @@ pub(in crate::store) async fn put_setting(
     .await?;
     tx.commit().await?;
     let current: Vec<Leaf> = rows.iter().map(row_to_leaf).collect();
-    Ok(setting_row_from_leaves(
+    Ok(Some(setting_row_from_leaves(
         key,
         &current,
         new_version,
         updated_at_ms,
-    ))
+    )))
 }
 
 pub(in crate::store) async fn recall(

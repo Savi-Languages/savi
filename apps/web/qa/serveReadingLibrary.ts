@@ -212,13 +212,29 @@ export function serveReadingLibrary(
     });
   }
   if (path.startsWith("/v2/settings/") && method === "PUT") {
-    const key = decodeURIComponent(path.split("/").pop()!);
-    fixture.settings[key] = body;
+    const parts = path.split("/");
+    const key = decodeURIComponent(parts[3]);
+    let row = body;
+    if (parts.length === 5 && parts[4] === "if-version") {
+      const previous = fixture.settings[key];
+      const version = previous?.version ?? 0;
+      if (
+        body.expectedVersion !== version ||
+        (previous && body.updatedAtMs < previous.updatedAtMs)
+      )
+        return respond({ error: "Account mix changed" }, 409);
+      row = {
+        value: body.value,
+        updatedAtMs: body.updatedAtMs,
+        version: version + 1,
+      };
+    }
+    fixture.settings[key] = row;
     localStorage.setItem(
       "savi.qa.reading.settings",
       JSON.stringify(fixture.settings),
     );
-    return respond(body);
+    return respond(row);
   }
   return undefined;
 }

@@ -571,6 +571,92 @@ async function downloadOfflineMix(
   return { button, entry, calls, decoder };
 }
 
+test("two devices resume a mix using only the account setting", async ({
+  page,
+  browser,
+  baseURL,
+  viewport,
+  isMobile,
+  hasTouch,
+}, info) => {
+  const prepare = async (p: Page) => {
+    const { entry, button } = await openDownloads(p);
+    await entry.getByRole("button", { name: "Download audio" }).click();
+    await expect(entry.getByText("Remove download")).toBeVisible({
+      timeout: 30000,
+    });
+    await button("On device").click();
+    await button("Offline mix").click();
+    await expect(button("Build mix")).toBeEnabled();
+    return button;
+  };
+  const first = await prepare(page);
+  await first("10 min").click();
+  await first("Build mix").click();
+  await first("Skip").click();
+  await page.getByRole("slider", { name: "Clip position" }).fill("170");
+  const summary = "Continue on another device";
+  await page.getByText(summary).click();
+  await first("Save to account").click();
+  await expect(
+    page.getByText("Mix and position saved to your account."),
+  ).toBeVisible();
+
+  const setting = await page.evaluate(() => {
+    const data = JSON.parse(
+      localStorage.getItem("savi.qa.reading.settings") ?? "{}",
+    );
+    return Object.fromEntries(
+      Object.entries(data).filter(([key]) => key.startsWith("offlineMix1_")),
+    );
+  });
+  expect(Object.keys(setting)).toHaveLength(1);
+  expect(JSON.stringify(setting)).not.toMatch(/灯台|海の声|blob:|https?:/);
+  const second = await browser.newContext({
+    baseURL,
+    viewport,
+    isMobile,
+    hasTouch,
+  });
+  try {
+    // Seed only the fake settings service. The other client must download
+    // its own copy and cannot access the first client's cache or cursor.
+    await second.addInitScript((data) => {
+      localStorage.setItem("savi.qa.reading.settings", JSON.stringify(data));
+    }, setting);
+    const phone = await second.newPage();
+    const other = await prepare(phone);
+    await expect(
+      phone.getByRole("slider", { name: "Clip position" }),
+    ).toHaveCount(0);
+    await phone.getByText(summary).press("Enter");
+    await other("Load from account").click();
+    await expect(phone.getByText("Mix and position loaded.")).toBeVisible();
+    await expect(other("10 min")).toHaveAttribute("aria-pressed", "true");
+    await expect(phone.getByText(/2 of 2 ·/)).toBeVisible();
+    await expect(
+      phone.getByRole("slider", { name: "Clip position" }),
+    ).toHaveValue("170");
+    await expect(other("Pause mix")).toHaveCount(0);
+    const panel = phone.locator(".mix-transfer");
+    await panel.scrollIntoViewIfNeeded();
+    for (const theme of ["dark", "light"]) {
+      await phone.evaluate((value) => {
+        document.documentElement.dataset.coast = value;
+      }, theme);
+      expect(
+        await panel.evaluate((el) => el.scrollWidth <= el.clientWidth),
+      ).toBe(true);
+      await phone.screenshot({
+        path: info.outputPath("mix-transfer-" + theme + ".png"),
+        animations: "disabled",
+      });
+    }
+  } finally {
+    await second.close();
+  }
+});
+
 async function queuedMixTime(page: Page) {
   return page.evaluate(
     () =>

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useLibraryRevision } from "../lib/libraryRevision";
 import { mixListening } from "../lib/offlineMixListening";
 import MixScene from "./MixScene";
+import MixTransfer from "./MixTransfer";
 import {
   createPlaybackAudio,
   disposePlaybackAudio,
@@ -446,8 +447,8 @@ export default function OfflineMix({
     <ReadingDialog page title="Offline mix" onClose={close}>
       <section className="coast-mix">
         <p>
-          Play downloaded dialogue while this screen is open. The last mix and
-          position stay on this device.
+          Play downloaded dialogue while this screen is open. Your mix and
+          position are saved on this device by default.
         </p>
         <ChoiceGroup
           kind="filter"
@@ -534,7 +535,7 @@ export default function OfflineMix({
                 }}
               />
             </label>
-            <div>
+            <div className="mix-controls">
               <button disabled={busy || !index} onClick={() => move(index - 1)}>
                 Back
               </button>
@@ -557,6 +558,22 @@ export default function OfflineMix({
               </button>
             </div>
           </>
+        )}
+        {local && (
+          <MixTransfer
+            owner={owner}
+            lang={lang}
+            ready={local.ready}
+            saved={saved}
+            disabled={playing || busy}
+            apply={(value) => {
+              store(value);
+              minutes(value.mix.request?.minutes ?? "5");
+              portion(value.mix.request?.share ?? "0");
+              finish(false);
+              fail("");
+            }}
+          />
         )}
       </section>
     </ReadingDialog>

@@ -493,6 +493,7 @@ export abstract class ApiSession {
     key: string,
     value: unknown,
     updatedAtMs: number,
+    expectedVersion?: number,
   ): Promise<SettingRow> {
     this.invalidateSettings();
     const scope = this.settingsIdentity();
@@ -504,10 +505,13 @@ export abstract class ApiSession {
     writes.add(barrier);
     this.settingsWrites.set(scope, writes);
     try {
+      // A legacy server may ignore unknown JSON fields. A separate route
+      // ensures it cannot perform an unconditional write by accident.
+      const path = "/v2/settings/" + encodeURIComponent(key);
       const row = await this.request<SettingRow>(
         "PUT",
-        `/v2/settings/${encodeURIComponent(key)}`,
-        { value, updatedAtMs },
+        expectedVersion === undefined ? path : path + "/if-version",
+        { value, updatedAtMs, expectedVersion },
       );
       if (scope !== this.settingsIdentity())
         throw new Error("Account changed while saving settings");

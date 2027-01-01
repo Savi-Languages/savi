@@ -233,6 +233,34 @@ it(
   },
 );
 
+it("patches the mix without losing unrelated offline settings", async () => {
+  const headers = { authorization: "Bearer dev:learner" };
+  const url = "https://savi.example/v2/settings";
+  const row = { value: "packed", updatedAtMs: 12, version: 2 };
+  const transport = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json({ settings: { daily: { value: 8 } } }))
+    .mockResolvedValueOnce(Response.json(row))
+    .mockResolvedValueOnce(Response.json({ error: "changed" }, { status: 409 }))
+    .mockRejectedValue(Error("offline"));
+  const fetch = cachedNativeFetch(transport);
+  await fetch(new Request(url, { headers }));
+  const save = () =>
+    fetch(
+      new Request(url + "/offlineMix1_qa/if-version", {
+        method: "PUT",
+        headers,
+      }),
+    );
+  expect((await save()).status).toBe(200);
+  expect((await save()).status).toBe(409);
+  const cached = await fetch(new Request(url, { headers }));
+  expect(cached.headers.get("x-savi-offline")).toBe("1");
+  expect(await cached.json()).toMatchObject({
+    settings: { daily: { value: 8 }, offlineMix1_qa: row },
+  });
+});
+
 it("keeps both settings patches when writes overlap", async () => {
   const { Preferences } = await import("@capacitor/preferences");
   const headers = { authorization: "Bearer dev:learner" };

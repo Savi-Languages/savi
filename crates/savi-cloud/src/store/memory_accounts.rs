@@ -31,13 +31,14 @@ pub(super) async fn settings(
         .collect())
 }
 
-pub(super) async fn put_setting(
+pub(super) async fn write_setting(
     store: &InMemoryStore,
     user_id: &str,
     key: &str,
     value: serde_json::Value,
     updated_at_ms: i64,
-) -> anyhow::Result<SettingRow> {
+    expected_version: Option<i64>,
+) -> anyhow::Result<Option<SettingRow>> {
     let leaves = flatten(key, &value).map_err(|e| anyhow::anyhow!(e))?;
     let mut inner = store.inner.lock().unwrap();
     // Top-key-level LWW: the whole object replaces atomically iff its clock
@@ -54,13 +55,16 @@ pub(super) async fn put_setting(
         .iter()
         .map(|k| inner.settings[k].updated_at_ms)
         .max();
-    let new_version = existing
+    let version = existing
         .iter()
         .map(|k| inner.settings[k].version)
         .max()
-        .unwrap_or(0)
-        + 1;
+        .unwrap_or(0);
     let apply = cur_max_ts.map(|t| updated_at_ms >= t).unwrap_or(true);
+    if expected_version.is_some_and(|v| v != version || !apply) {
+        return Ok(None);
+    }
+    let new_version = version + 1;
     if apply {
         for k in &existing {
             inner.settings.remove(k);
@@ -88,12 +92,12 @@ pub(super) async fn put_setting(
         })
         .map(|(_, leaf)| leaf.clone())
         .collect();
-    Ok(setting_row_from_leaves(
+    Ok(Some(setting_row_from_leaves(
         key,
         &current,
         new_version,
         updated_at_ms,
-    ))
+    )))
 }
 
 pub(super) async fn recall(

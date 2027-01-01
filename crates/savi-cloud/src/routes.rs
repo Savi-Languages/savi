@@ -31,7 +31,8 @@ pub use ingest::{
 pub use posters::{get_posters, PosterQuery, PosterResponse};
 pub use preferences::{
     episode_recall, get_playback_position, get_settings, put_playback_position,
-    put_setting, PutPlaybackPositionBody, PutSettingBody, RecallMark,
+    put_setting, put_setting_if_version, ConditionalSettingBody,
+    PutPlaybackPositionBody, PutSettingBody, RecallMark,
 };
 use projection_build::build_projections;
 pub use projections::PERSIST_DELTA_ROWS;
