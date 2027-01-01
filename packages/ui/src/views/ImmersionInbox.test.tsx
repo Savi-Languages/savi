@@ -15,6 +15,7 @@ import {
 } from "../lib/immersionInbox";
 import { ReadingRepository } from "../lib/readingRepository";
 import Inbox from "./ImmersionInbox";
+import { configureArticleReader } from "../lib/articleReader";
 
 vi.mock("./ReadingDialog", () => ({
   default: ({ children }: { children: React.ReactNode }) => <>{children}</>,
@@ -22,6 +23,7 @@ vi.mock("./ReadingDialog", () => ({
 
 afterEach(() => {
   cleanup();
+  configureArticleReader();
   configureIncomingShares();
   vi.restoreAllMocks();
 });
@@ -42,6 +44,122 @@ const show = () =>
       onClose={vi.fn()}
     />,
   );
+
+const url = "https://en.wikipedia.org/wiki/Paper_Moon";
+const valid = () =>
+  Response.json({
+    query: {
+      pages: [
+        { ns: 0, pageid: 5, title: "Paper Moon", extract: "A paper moon" },
+      ],
+    },
+  });
+
+function articleSetup(request: typeof fetch) {
+  vi.spyOn(ImmersionInbox.prototype, "list").mockResolvedValue([]);
+  const guard = vi
+    .spyOn(ImmersionInbox.prototype, "guard")
+    .mockImplementation(() => {});
+  const save = vi.spyOn(ImmersionInbox.prototype, "addArticle");
+  configureArticleReader(request);
+  const view = show();
+  fireEvent.change(screen.getByLabelText("Link or text"), {
+    target: { value: "unsaved draft" },
+  });
+  fireEvent.click(screen.getByText("Read a public article"));
+  fireEvent.change(screen.getByLabelText("Public article URL"), {
+    target: { value: url },
+  });
+  return { guard, save, view };
+}
+
+it("keeps unconfigured inboxes offline", async () => {
+  vi.spyOn(ImmersionInbox.prototype, "list").mockResolvedValue([]);
+  show();
+  await screen.findByText("Pending (0)");
+  expect(screen.queryByText("Read a public article")).toBeNull();
+});
+
+it.each(["close", "account"])(
+  "aborts a late introduction on %s",
+  async (mode) => {
+    let finish!: (reply: Response) => void;
+    const request = vi.fn<typeof fetch>(
+      () =>
+        new Promise<Response>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const { save, view } = articleSetup(request);
+    expect(request).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("Allow once and read"));
+    const signal = request.mock.calls[0][1]?.signal;
+    expect(signal?.aborted).toBe(false);
+    if (mode === "close") {
+      fireEvent.click(screen.getByText("Turn off and close"));
+    } else {
+      view.rerender(
+        <Inbox
+          repository={new ReadingRepository("next")}
+          lang="ja"
+          onClose={vi.fn()}
+          onAdded={vi.fn()}
+        />,
+      );
+    }
+    expect(signal?.aborted).toBe(true);
+    await act(async () => finish(valid()));
+    expect(screen.queryByText(/Save selection/)).toBeNull();
+    expect(screen.getByLabelText("Link or text")).toHaveProperty(
+      "value",
+      mode === "close" ? "unsaved draft" : "",
+    );
+    expect(save).not.toHaveBeenCalled();
+  },
+);
+
+it("checks ownership before requesting or showing text", async () => {
+  const request = vi.fn<typeof fetch>(async () => valid());
+  const { guard, save } = articleSetup(request);
+  const stale = () => {
+    throw Error("Account changed.");
+  };
+  guard.mockImplementationOnce(stale);
+  fireEvent.click(screen.getByText("Allow once and read"));
+  await screen.findByRole("alert");
+  expect(request).not.toHaveBeenCalled();
+  guard.mockImplementationOnce(() => {}).mockImplementationOnce(stale);
+  fireEvent.click(screen.getByText("Allow once and read"));
+  await screen.findByRole("alert");
+  expect(request).toHaveBeenCalledOnce();
+  expect(screen.queryByText(/Save selection/)).toBeNull();
+  expect(save).not.toHaveBeenCalled();
+});
+
+it("saves only the confirmed highlight and permits retry", async () => {
+  const { save } = articleSetup(async () => valid());
+  const entry = { ...item, articleSource: url };
+  save.mockRejectedValueOnce(Error("Storage full")).mockResolvedValue(entry);
+  const file = new File(["paper"], "Article.txt");
+  Object.assign(file, { text: async () => "paper" });
+  vi.spyOn(ImmersionInbox.prototype, "file").mockResolvedValue(file);
+  fireEvent.click(screen.getByText("Allow once and read"));
+  const area = (await screen.findByLabelText(
+    /Select a passage/,
+  )) as HTMLTextAreaElement;
+  const button = screen.getByText("Save selection");
+  expect(button).toHaveProperty("disabled", true);
+  area.focus();
+  fireEvent.select(area, { target: { selectionStart: 2, selectionEnd: 7 } });
+  expect(save).not.toHaveBeenCalled();
+  fireEvent.click(button);
+  await screen.findByText("Storage full");
+  expect(save).toHaveBeenCalledWith("paper", url);
+  fireEvent.click(button);
+  await screen.findByText("paper");
+  expect(screen.getByText("Source · " + url)).toBeTruthy();
+  expect(screen.queryByText(/Save selection/)).toBeNull();
+});
 
 it("keeps a newer edit when an earlier passage finishes saving", async () => {
   let finish!: () => void;

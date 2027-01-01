@@ -42,6 +42,28 @@
 .coast-inbox [role="alert"] {
   color: var(--coast-danger);
 }
+.coast-article input,
+.coast-article textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 12px;
+  border-radius: 14px;
+  color: var(--coast-ink);
+  background: var(--coast-soft);
+}
+.coast-article textarea {
+  min-height: clamp(140px, 36dvh, 380px);
+  line-height: 1.65;
+  user-select: text;
+}
+.coast-article a {
+  color: var(--coast-focus);
+  text-decoration: underline;
+}
+.coast-excerpt {
+  white-space: pre-wrap;
+}
 .coast-inbox-sync {
   display: grid;
   gap: 8px;

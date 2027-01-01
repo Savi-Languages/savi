@@ -12,6 +12,7 @@ export { default as App } from "./App";
 // Google Drive (audio sync); the desktop host swaps in its Tauri fetch.
 export { api, daemonApi, drive, drainSoon } from "./lib/instances";
 export { ApiClient, ApiError, describeError } from "./lib/api";
+export { configureArticleReader } from "./lib/articleReader";
 export { fitId, fitProp } from "./lib/driveProperties";
 export { DriveClient, DriveError } from "./lib/drive";
 export type { DriveFile, MintedToken, SaviAppProperties } from "./lib/drive";

@@ -1,4 +1,5 @@
 import { loadAudioSync } from "@ui/lib/audioSyncSettings";
+import { configureArticleReader } from "@ui/lib/articleReader";
 import { learnerKey, observe } from "@ui/lib/localEvidence";
 import { configureReadingTranscription } from "@ui/lib/readingImportMedia";
 import { sampleAudio } from "./sampleAudio";
@@ -29,6 +30,8 @@ import { serveReadingRecords } from "./serveReadingRecords";
 import { serveReadingAssistance } from "./serveReadingAssistance";
 import { serveReadingReview } from "./serveReadingReview";
 const fixture = createReadingQaFixture();
+if (new URLSearchParams(location.search).has("article"))
+  configureArticleReader(window.fetch.bind(window));
 const {
   wordHistory,
   firstEncounter,

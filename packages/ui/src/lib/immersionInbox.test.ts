@@ -33,6 +33,45 @@ function fixture() {
     cache,
   };
 }
+it("keeps the exact selection and its source local", async () => {
+  const { inbox, switchAccount } = fixture();
+  const store = inbox();
+  const url = "https://en.wikipedia.org/wiki/Synthetic";
+  const text = "  空の色\n" + "春".repeat(810) + "。 ";
+  const first = await store.addArticle(text, url);
+  expect(first.articleSource).toBe(url);
+  expect(first.shareKey).toBeUndefined();
+  expect(await store.addArticle(text, url)).toEqual(first);
+  expect((await store.addArticle(text, url + "_Moon")).id).not.toBe(first.id);
+  expect((await store.add(new File([text], "Article.txt"))).id).not.toBe(
+    first.id,
+  );
+  expect(await (await store.file(first.id)).text()).toBe(text);
+  await expect(
+    store.setTransfer(
+      first.id,
+      { state: "queued", connection: "test" },
+      vi.fn(),
+    ),
+  ).rejects.toThrow(/local/);
+  expect(await store.list()).toHaveLength(3);
+  await store.remove(first.id);
+  expect(await store.hasFile(first.id)).toBe(false);
+  const pending = store.addArticle(text, url);
+  switchAccount();
+  await expect(pending).rejects.toThrow(/Account/);
+  expect(await inbox("b").list()).toEqual([]);
+});
+
+it("rejects excluded or empty selections without writing history", async () => {
+  const { inbox, rows } = fixture();
+  const source = "https://ja.wikipedia.org/wiki/空";
+  await expect(inbox().addArticle("no", source + "?q=test")).rejects.toThrow();
+  await expect(inbox().addArticle("  ", source)).rejects.toThrow();
+  await expect(inbox().addArticle("x".repeat(4097), source)).rejects.toThrow();
+  expect(rows.size).toBe(0);
+});
+
 it("deduplicates inert links and removes drafts", async () => {
   const { inbox, rows } = fixture();
   const link = new File(["https://example.test/video"], "Link.txt");

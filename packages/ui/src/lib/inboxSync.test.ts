@@ -106,6 +106,20 @@ function fixture() {
 
 const text = () => new File(["夕暮れ"], "元の文.txt", { type: "text/plain" });
 
+it("keeps article text and sources out of enabled Drive sync", async () => {
+  const f = fixture();
+  const { store, sync, restart } = f.device("web");
+  await sync.enable(await sync.destination());
+  const source = "https://en.wikipedia.org/wiki/Paper_Moon";
+  const item = await store.addArticle("Synthetic passage", source);
+  await expect(sync.queue(item.id)).rejects.toThrow(/local/);
+  await restart().sync.refresh();
+  expect(f.remote).toEqual([]);
+  expect(f.bodies.size).toBe(0);
+  expect(JSON.stringify(f.requests.mock.calls)).not.toContain("Paper_Moon");
+  expect(await store.list()).toEqual([item]);
+});
+
 it("never sends local entries without per-file consent", async () => {
   const f = fixture();
   const { store, sync } = f.device("phone");

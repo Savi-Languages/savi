@@ -15,6 +15,8 @@ import {
 } from "../lib/immersionInbox";
 import { readingAccountScope } from "../lib/readingRepository";
 import ReadingDialog from "./ReadingDialog";
+import { articleReaderEnabled } from "../lib/articleReader";
+import InboxArticle from "./InboxArticle";
 import InboxFilePicker, { type FailedFile } from "./InboxFilePicker";
 import { InboxDrive, useInboxDrive } from "./InboxDrive";
 import ReadingImport from "./ReadingImport";
@@ -69,6 +71,7 @@ function AccountInbox(props: ComponentProps<typeof ReadingImport>) {
   const [error, fail] = useState("");
   const [saving, lock] = useState(false);
   const [selection, select] = useState<Selection>();
+  const [article, read] = useState(false);
   const [initial, start] = useState<File>();
   const [notes, transcribe] = useState("");
   const reload = useRef<(() => void) | undefined>(undefined);
@@ -158,11 +161,35 @@ function AccountInbox(props: ComponentProps<typeof ReadingImport>) {
   }
   async function show(item: InboxItem) {
     const file = await store.file(item.id);
-    const text = ["Text", "Link", "Subtitles"].includes(item.kind)
-      ? await file.slice(0, 2000).text()
-      : undefined;
+    const text = item.articleSource
+      ? await file.text()
+      : ["Text", "Link", "Subtitles"].includes(item.kind)
+        ? await file.slice(0, 2000).text()
+        : undefined;
+    if (text !== undefined) store.guard();
     transcribe("");
     select({ item, file, text });
+  }
+  if (article) {
+    return (
+      <InboxArticle
+        key={repository.scope}
+        store={store}
+        saving={saving}
+        error={error}
+        onClose={() => {
+          if (saving) return;
+          fail("");
+          read(false);
+        }}
+        onSave={(text, url) =>
+          void run(async () => {
+            await show(await store.addArticle(text, url));
+            read(false);
+          })
+        }
+      />
+    );
   }
   if (selection && initial) {
     const { item } = selection;
@@ -176,6 +203,7 @@ function AccountInbox(props: ComponentProps<typeof ReadingImport>) {
         inboxId={item.id}
         onClose={() => start(undefined)}
         onAdded={(id) => {
+          if (item.articleSource) return onAdded(id);
           void transfers.sync.remove(item.id).then(
             () => onAdded(id),
             () => {
@@ -204,7 +232,18 @@ function AccountInbox(props: ComponentProps<typeof ReadingImport>) {
             <small>
               <Captured at={selection.item.at} />
             </small>
-            {selection.text && <p>{selection.text}</p>}
+            {selection.item.articleSource && (
+              <small>Source · {selection.item.articleSource}</small>
+            )}
+            {selection.text && (
+              <p
+                className={
+                  selection.item.articleSource ? "coast-excerpt" : undefined
+                }
+              >
+                {selection.text}
+              </p>
+            )}
             {selection.item.kind === "Audio" && (
               <RecordingPreview file={selection.file} />
             )}
@@ -220,11 +259,19 @@ function AccountInbox(props: ComponentProps<typeof ReadingImport>) {
                 </label>
               </>
             )}
-            <p>
-              Importing adds the text, title and timings to your synced reading
-              library. Links stay as text. Audio is transcribed on this device.
-              Import does not upload the original file.
-            </p>
+            {selection.item.articleSource ? (
+              <p>
+                Importing syncs the selected text and title to your library.
+                Your original selection and source stay in this inbox until you
+                remove them.
+              </p>
+            ) : (
+              <p>
+                Importing adds the text, title and timings to your synced
+                reading library. Links stay as text. Audio is transcribed on
+                this device. Import does not upload the original file.
+              </p>
+            )}
             <button
               className="coast-sheet-done"
               disabled={
@@ -243,20 +290,22 @@ function AccountInbox(props: ComponentProps<typeof ReadingImport>) {
               Review import
             </button>
             <button onClick={back}>Keep in inbox</button>
-            <InboxDrive
-              controls={transfers}
-              disabled={busy}
-              item={
-                rows.find((row) => row.id === selection.item.id) ??
-                selection.item
-              }
-            />
+            {!selection.item.articleSource && (
+              <InboxDrive
+                controls={transfers}
+                disabled={busy}
+                item={
+                  rows.find((row) => row.id === selection.item.id) ??
+                  selection.item
+                }
+              />
+            )}
           </>
         ) : (
           <>
             <p>
-              New items stay here until you import or sync them. Links are never
-              fetched.
+              New items stay here until you import or sync them. Saved links are
+              never fetched.
             </p>
             {pending.map((share) => (
               <article key={share.id}>
@@ -337,6 +386,17 @@ function AccountInbox(props: ComponentProps<typeof ReadingImport>) {
               Audio up to 32 MiB. Text, subtitles, PDFs and screenshots up to 16
               MiB.
             </p>
+            {articleReaderEnabled() && (
+              <button
+                disabled={busy}
+                onClick={() => {
+                  fail("");
+                  read(true);
+                }}
+              >
+                Read a public article
+              </button>
+            )}
             <h3>Pending ({rows.length})</h3>
             {rows.map((item) => (
               <article key={item.id}>
@@ -352,6 +412,12 @@ function AccountInbox(props: ComponentProps<typeof ReadingImport>) {
                       {item.kind} · {Math.ceil(item.size / 1024)} KiB
                       <br />
                       <Captured at={item.at} />
+                      {item.articleSource && (
+                        <>
+                          <br />
+                          {item.articleSource}
+                        </>
+                      )}
                       {item.transfer &&
                         item.transfer.connection ===
                           transfers.connection?.id && (

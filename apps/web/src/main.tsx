@@ -1,5 +1,5 @@
 import { createRoot } from "react-dom/client";
-import { api } from "@savi/ui";
+import { api, configureArticleReader } from "@savi/ui";
 // index.css pulls in @savi/ui/styles.css too — it has to, because the
 // cascade-layer assignment that makes the two eras coexist is only
 // expressible in CSS. See apps/web/src/index.css.
@@ -16,6 +16,7 @@ import App from "./App";
 // The daemon client stays unconfigured on web (no daemon here yet): re-listen
 // views show their "not available on this device" state.
 api.setBaseUrl(import.meta.env.VITE_SAVI_API_URL ?? "");
+configureArticleReader(window.fetch.bind(window));
 
 const rootEl = document.getElementById("root");
 if (!rootEl) throw new Error("#root element missing from index.html");

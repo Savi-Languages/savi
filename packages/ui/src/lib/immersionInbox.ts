@@ -1,5 +1,6 @@
 import type { ReadingCache } from "./readingRepository";
 import { inboxKey, inboxType } from "./inboxMetadata";
+import { articleSource, validExcerpt } from "./articleReader";
 
 type Kind = "Text" | "Subtitles" | "PDF" | "Audio" | "Screenshot" | "Link";
 export interface InboxItem {
@@ -8,6 +9,7 @@ export interface InboxItem {
   kind: Kind;
   size: number;
   at: number;
+  articleSource?: string;
   shareKey?: string;
   transfer?: { state: "queued" | "synced"; connection: string };
 }
@@ -71,16 +73,34 @@ export class ImmersionInbox {
     capturedAt = Date.now(),
     expected?: { key: string; check(): void },
   ): Promise<InboxItem> {
+    return this.save(file, capturedAt, expected);
+  }
+  async addArticle(text: string, url: string) {
+    const source = articleSource(url);
+    if (!source || !validExcerpt(text)) throw Error("Invalid selection.");
+    const file = new File([text], "Article.txt", { type: "text/plain" });
+    return this.save(file, Date.now(), undefined, source.url);
+  }
+  private async save(
+    file: File,
+    capturedAt: number,
+    expected?: { key: string; check(): void },
+    source?: string,
+  ): Promise<InboxItem> {
     this.guard();
     const mb = /\.(mp3|m4a|ogg|wav|flac)$/i.test(file.name) ? 32 : 16;
     if (file.size > mb * 1048576) throw Error("File exceeds " + mb + " MiB.");
     const bytes = await file.arrayBuffer();
-    const kind = classify(file.name, bytes);
+    const kind = source ? "Text" : classify(file.name, bytes);
     const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
-    const shareKey = await inboxKey(this.scope, hash);
+    const shareKey = source ? undefined : await inboxKey(this.scope, hash);
     if (expected && expected.key !== shareKey)
       throw Error("Drive file changed. Refresh your inbox.");
-    const scoped = new TextEncoder().encode(this.scope + ":" + hash.join("."));
+    // The same clip on two pages retains both sources. Ordinary inbox
+    // identities and Drive share keys remain unchanged.
+    const scoped = new TextEncoder().encode(
+      this.scope + ":" + hash.join(".") + (source ? ":article:" + source : ""),
+    );
     const digest = new Uint8Array(
       await crypto.subtle.digest("SHA-256", scoped),
     );
@@ -112,7 +132,7 @@ export class ImmersionInbox {
       title: existing?.kind === kind ? existing.title : file.name,
       size: file.size,
       at: existing?.at ?? capturedAt,
-      shareKey,
+      ...(source ? { articleSource: source } : { shareKey }),
       ...(existing?.transfer && { transfer: existing.transfer }),
     };
     const data: InboxFile = { bytes, type: file.type, name: item.title };
@@ -134,6 +154,7 @@ export class ImmersionInbox {
     const key = this.prefix + "item:" + id;
     const item = await this.cache.get<InboxItem>(key);
     if (!item) throw Error("Item removed. Refresh your inbox.");
+    if (item.articleSource) throw Error("Article selections stay local.");
     let shareKey = item.shareKey;
     if (!shareKey) {
       const file = await this.file(id);
