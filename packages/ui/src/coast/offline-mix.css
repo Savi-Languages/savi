@@ -22,3 +22,15 @@
   width: 100%;
   min-height: 44px;
 }
+.mix-scene section {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  line-height: 1.6;
+  border-inline-start: 3px solid var(--coast-focus);
+}
+.mix-scene mark {
+  color: var(--coast-focus);
+  background: transparent;
+  font-weight: 650;
+}

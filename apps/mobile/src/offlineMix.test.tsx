@@ -16,6 +16,7 @@ vi.mock("@ui/lib/offlineMix", async (original) => ({
     failed: 0,
   }),
   openMixSource: async () => ({ url: "file:///synthetic.m4a" }),
+  verifyMixSource: async () => ({ lang: "ja", lines: [] }),
 }));
 vi.mock("@ui/lib/watchReview", () => ({ watchReviewRequest: vi.fn() }));
 
@@ -66,6 +67,16 @@ it("loads, resumes and advances a mix through the native adapter", async () => {
     await act(async () => button("Play mix")!.click());
     expect(mock.play).toHaveBeenCalledWith({ id: first.id });
     await state(first.id, 2, true);
+    // Lock-screen pause and resume arrive as native snapshots. Do not
+    // send another play request for the clip that is already playing.
+    await state(first.id, 2.1);
+    expect(button("Play mix")).toBeTruthy();
+    expect(JSON.parse(localStorage.getItem(key)!).position.offset).toBe(1100);
+    await state(first.id, 2.2, true);
+    expect(button("Pause mix")).toBeTruthy();
+    await state(first.id, 2.6, true);
+    expect(JSON.parse(localStorage.getItem(key)!).position.offset).toBe(1600);
+    expect(mock.play).toHaveBeenCalledTimes(1);
     await state(first.id, 3, false, true);
     await vi.waitFor(() => expect(mock.load).toHaveBeenCalledTimes(2));
     const second = mock.load.mock.calls[1][0];

@@ -3,7 +3,7 @@ import OfflineMix from "./OfflineMix";
 import { usePageSnapshot } from "../lib/usePageSnapshot";
 import ShowArtwork from "./ShowArtwork";
 import BookCover from "./BookCover";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Glyph } from "../coast/studio/Glyph";
 import { episodeCache } from "../lib/instances";
 import { loadReadingCatalog } from "../lib/episodeReadingLibrary";
@@ -102,6 +102,10 @@ export default function Downloads({
     message: string;
   }>();
   const [mix, showMix] = useState(false);
+  const mixEpisodes = useMemo(
+    () => (list?.entries ?? []).flatMap((e) => (e.copy && e.ep ? [e.ep] : [])),
+    [list],
+  );
   const [selected, select] = useState<Entry>();
   const [filter, setFilter] = useState<"saved" | "updates" | "all">("saved");
   const [busy, lock] = useState("");
@@ -202,9 +206,7 @@ export default function Downloads({
       {mix && (
         <OfflineMix
           key={JSON.stringify([repository.scope, lang])}
-          episodes={(list?.entries ?? []).flatMap((e) =>
-            e.copy && e.ep ? [e.ep] : [],
-          )}
+          episodes={mixEpisodes}
           owner={repository.scope}
           lang={lang}
           close={() => showMix(false)}

@@ -10,11 +10,13 @@ import {
 } from "@testing-library/react";
 import OfflineMix from "./OfflineMix";
 import { configurePlaybackElement } from "../lib/playbackElement";
+import { bumpLibrary } from "../lib/libraryRevision";
 import {
   checkMix,
   copies,
   mixStorage,
   openMixSource,
+  verifyMixSource,
   plan,
   type Copy,
 } from "../lib/offlineMix";
@@ -25,6 +27,7 @@ vi.mock("../lib/offlineMix", async (original) => ({
   checkMix: vi.fn(),
   copies: vi.fn(),
   openMixSource: vi.fn(),
+  verifyMixSource: vi.fn(),
 }));
 vi.mock("../lib/watchReview", () => ({ watchReviewRequest: vi.fn() }));
 
@@ -98,6 +101,7 @@ beforeEach(() => {
   });
   vi.mocked(copies).mockResolvedValue({ ready: [copy], failed: 0 });
   vi.mocked(openMixSource).mockResolvedValue(file);
+  vi.mocked(verifyMixSource).mockResolvedValue(copy.sidecar);
   restore();
 });
 afterEach(() => {
@@ -107,6 +111,43 @@ afterEach(() => {
   vi.clearAllMocks();
   vi.mocked(checkMix).mockReset();
   localStorage.clear();
+});
+
+it("saves a ten-minute target across restarts", async () => {
+  localStorage.clear();
+  const view = open();
+  await waitFor(() =>
+    expect(button("Build mix").hasAttribute("disabled")).toBe(false),
+  );
+  for (const n of [1, 5, 15]) {
+    expect(button(n + " min").getAttribute("aria-pressed")).toBe(
+      String(n === 5),
+    );
+  }
+  fireEvent.click(button("10 min"));
+  fireEvent.click(button("Build mix"));
+  expect(await screen.findByText("0:06 total · 0:00 saved")).toBeTruthy();
+  const short = /9:54 short of 10:00/;
+  expect(screen.getByText(short)).toBeTruthy();
+  fireEvent.click(button("1 min"));
+  expect(screen.getByText(short)).toBeTruthy();
+  view.unmount();
+  open();
+  expect(await screen.findByText(short)).toBeTruthy();
+  expect(button("10 min").getAttribute("aria-pressed")).toBe("true");
+  expect(watchReviewRequest).not.toHaveBeenCalled();
+});
+
+it("shows a saved shortfall without substituting other clips", async () => {
+  vi.mocked(watchReviewRequest).mockResolvedValueOnce({ items: [] });
+  open();
+  await screen.findByRole("slider");
+  fireEvent.click(button("10 min"));
+  fireEvent.click(button("Half saved"));
+  fireEvent.click(button("Replace mix"));
+  expect(await screen.findByText(/5:00 short on saved dialogue/)).toBeTruthy();
+  expect(screen.getByText("0:06 total · 0:00 saved")).toBeTruthy();
+  expect(screen.getByText(/9:54 short of 10:00/)).toBeTruthy();
 });
 
 it("loads the native clip before requiring a play gesture", async () => {
@@ -282,6 +323,132 @@ it("keeps a paused mix when the saved list is unavailable", async () => {
   expect(localStorage.getItem(key)).toBe(saved);
   await start();
   expect(browser.currentTime).toBe(1.32);
+});
+
+it("stops using a removed download after the library changes", async () => {
+  restore([clip, next]);
+  open();
+  await start();
+  vi.mocked(copies).mockResolvedValue({ ready: [], failed: 1 });
+  act(() => bumpLibrary());
+  await screen.findByText(/Recording unavailable/);
+  expect(browser.paused).toBe(true);
+  expect(file.revoke).toHaveBeenCalledOnce();
+  expect(button("Play mix").hasAttribute("disabled")).toBe(true);
+  expect(screen.queryByRole("button", { name: "Open scene" })).toBeNull();
+  fireEvent.click(button("Skip"));
+  expect(openMixSource).toHaveBeenCalledOnce();
+});
+
+it("checks access again before resuming a paused download", async () => {
+  open();
+  await start();
+  fireEvent.click(button("Pause mix"));
+  vi.mocked(verifyMixSource).mockRejectedValueOnce(Error("Removed"));
+  fireEvent.click(button("Play mix"));
+  await screen.findByText(/Recording unavailable/);
+  expect(browser.play).toHaveBeenCalledOnce();
+  expect(file.revoke).toHaveBeenCalledOnce();
+});
+
+it("discards a pending access check after another pause", async () => {
+  open();
+  await start();
+  fireEvent.click(button("Pause mix"));
+  let release!: () => void;
+  vi.mocked(verifyMixSource).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        release = () => resolve(copy.sidecar);
+      }),
+  );
+  fireEvent.click(button("Play mix"));
+  fireEvent.click(button("Pause mix"));
+  await act(async () => release());
+  expect(browser.play).toHaveBeenCalledOnce();
+  expect(button("Play mix")).toBeTruthy();
+});
+
+it("rechecks a cached recording before playing the next clip", async () => {
+  restore([clip, next]);
+  open();
+  await start();
+  vi.mocked(verifyMixSource).mockRejectedValueOnce(Error("Removed"));
+  fireEvent.click(button("Skip"));
+  await screen.findByText(/Recording unavailable/);
+  expect(browser.play).toHaveBeenCalledOnce();
+  expect(file.revoke).toHaveBeenCalledOnce();
+  expect(openMixSource).toHaveBeenCalledOnce();
+});
+
+it("opens each original scene without moving the cursor", async () => {
+  restore([clip, next], 340);
+  const lines = copy.sidecar.lines.map((line, i) => ({
+    ...line,
+    text: i ? "大雨" : "大雪",
+    sourceStartMs: i ? 42000 : 35000,
+  }));
+  vi.mocked(verifyMixSource).mockResolvedValue({ ...copy.sidecar, lines });
+  open();
+  await screen.findByRole("slider");
+  fireEvent.click(button("Open scene"));
+  expect((await screen.findByText("大雪")).closest("mark")).toBeTruthy();
+  expect(screen.getByText(/0:35/)).toBeTruthy();
+  expect(screen.getByText("大雨").closest("mark")).toBeNull();
+  expect((seek() as HTMLInputElement).value).toBe("340");
+  fireEvent.click(button("Skip"));
+  expect(screen.queryByText("大雪")).toBeNull();
+  fireEvent.click(button("Open scene"));
+  expect((await screen.findByText("大雨")).closest("mark")).toBeTruthy();
+  expect(screen.getByText(/0:42/)).toBeTruthy();
+  expect(browser.play).not.toHaveBeenCalled();
+  expect(watchReviewRequest).not.toHaveBeenCalled();
+});
+
+it("withholds scene text if access is revoked after loading", async () => {
+  open();
+  await start();
+  vi.mocked(verifyMixSource).mockRejectedValueOnce(Error("Revoked"));
+  fireEvent.click(button("Open scene"));
+  await screen.findByText(/Recording unavailable/);
+  expect(screen.queryByText("猫。")).toBeNull();
+  expect(browser.paused).toBe(true);
+  expect(file.revoke).toHaveBeenCalledOnce();
+});
+
+it("keeps the storage warning until progress can be saved", async () => {
+  const prior = localStorage.getItem(key);
+  open();
+  await screen.findByRole("slider");
+  const write = vi.spyOn(Storage.prototype, "setItem");
+  try {
+    write.mockImplementationOnce(() => {
+      throw new DOMException("Full", "QuotaExceededError");
+    });
+    fireEvent.change(seek(), { target: { value: "1000" } });
+    expect(screen.getByText(/No room to store/)).toBeTruthy();
+    expect(localStorage.getItem(key)).toBe(prior);
+    await start();
+    expect(screen.getByText(/No room to store/)).toBeTruthy();
+    fireEvent.change(seek(), { target: { value: "1500" } });
+    expect(screen.queryByText(/No room to store/)).toBeNull();
+    expect(JSON.parse(localStorage.getItem(key)!).position.offset).toBe(1500);
+  } finally {
+    write.mockRestore();
+  }
+});
+
+it("gives an offline next step with no usable recording", async () => {
+  localStorage.clear();
+  vi.mocked(copies).mockResolvedValue({ ready: [], failed: 1 });
+  open();
+  await screen.findByText(/unavailable downloads/);
+  fireEvent.click(button("Build mix"));
+  expect((await screen.findByRole("alert")).textContent).toMatch(
+    /Download .*dialogue/i,
+  );
+  expect(watchReviewRequest).not.toHaveBeenCalled();
+  expect(openMixSource).not.toHaveBeenCalled();
 });
 
 it("skips a missing source without trying to stream it", async () => {

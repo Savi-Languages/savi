@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import { useLibraryRevision } from "../lib/libraryRevision";
+import MixScene from "./MixScene";
 import {
   createPlaybackAudio,
   disposePlaybackAudio,
@@ -13,9 +15,14 @@ import {
   restoreMix,
   copies,
   lengthMs,
+  mixMinutes,
   mixStorage,
   openMixSource,
+  verifyMixSource,
   plan,
+  type Copy,
+  type Mix,
+  type MixRequest,
   type SavedMix,
 } from "../lib/offlineMix";
 import ChoiceGroup from "../coast/ChoiceGroup";
@@ -31,6 +38,28 @@ const empty: SavedMix = {
   mix: { clips: [], total: 0, saved: 0, missing: 0 },
   position: zero,
 };
+
+function MixDuration({ mix }: { mix: Mix }) {
+  const { request, total, saved } = mix;
+  const target = request ? Number(request.minutes) * 60000 : 0;
+  const savedGap = request ? target * Number(request.share) - saved : 0;
+  // Round up a missing fraction so displayed time adds up to the goal.
+  const gap = (ms: number) => time(Math.ceil(ms / 1000) * 1000);
+  return (
+    <>
+      <h3>
+        {time(total)} total · {time(saved)} saved
+      </h3>
+      {target > total && (
+        <small>
+          {gap(target - total)} short of {time(target)}.{" "}
+          {savedGap > 0 && <>{gap(savedGap)} short on saved dialogue. </>}
+          Only whole downloaded lines that fit are included.
+        </small>
+      )}
+    </>
+  );
+}
 
 export default function OfflineMix({
   episodes,
@@ -52,11 +81,25 @@ export default function OfflineMix({
     }
   });
   const { mix, position } = saved;
-  const [inputs] = useState(episodes);
-  const [local, setLocal] = useState<Awaited<ReturnType<typeof copies>>>();
-  const [length, minutes] = useState("5");
-  const [share, portion] = useState<"0" | "0.5" | "1">("0");
+  const revision = useLibraryRevision();
+  const [library, setLibrary] = useState<
+    Awaited<ReturnType<typeof copies>> & {
+      episodes: LibraryEpisode[];
+      revision: number;
+    }
+  >();
+  const local =
+    library?.episodes === episodes && library.revision === revision
+      ? library
+      : undefined;
+  const [length, minutes] = useState<MixRequest["minutes"]>(
+    mix.request?.minutes ?? "5",
+  );
+  const [share, portion] = useState<MixRequest["share"]>(
+    mix.request?.share ?? "0",
+  );
   const [error, fail] = useState("");
+  const [unsaved, setUnsaved] = useState(false);
   const [playing, setPlaying] = useState(false);
   const playIntent = useRef(false);
   function run(next: boolean) {
@@ -77,12 +120,31 @@ export default function OfflineMix({
   const copy = local?.ready.find((c) => c.source === clip?.source);
   const load = useRef<AbortController>(undefined);
   const source = useRef<{ key: string; file: ResolvedAudio }>(undefined);
+  function unavailable(item: Copy) {
+    run(false);
+    load.current?.abort();
+    wait(false);
+    if (source.current?.key === item.source) {
+      source.current.file.revoke?.();
+      source.current = undefined;
+    }
+    setLibrary((current) =>
+      current?.ready.includes(item)
+        ? {
+            ...current,
+            failed: current.failed + 1,
+            ready: current.ready.filter((c) => c.source !== item.source),
+          }
+        : current,
+    );
+  }
   useEffect(() => {
     let live = true;
+    wait(false);
     window.dispatchEvent(new CustomEvent("savi:mix-audio", { detail: true }));
-    void copies(inputs, owner, lang)
+    void copies(episodes, owner, lang)
       .then((r) => {
-        if (live) setLocal(r);
+        if (live) setLibrary({ ...r, episodes, revision });
       })
       .catch(() => {
         if (live) close();
@@ -91,12 +153,14 @@ export default function OfflineMix({
       live = false;
       load.current?.abort();
       disposePlaybackAudio(browserAudio.current);
+      browserAudio.current = null;
       source.current?.file.revoke?.();
+      source.current = undefined;
       window.dispatchEvent(
         new CustomEvent("savi:mix-audio", { detail: false }),
       );
     };
-  }, [inputs, owner, lang]);
+  }, [episodes, revision, owner, lang]);
   const latest = useRef(saved);
   function store(value: SavedMix) {
     checkMix(owner);
@@ -104,8 +168,9 @@ export default function OfflineMix({
     update(value);
     try {
       localStorage.setItem(key, JSON.stringify(value));
+      setUnsaved(false);
     } catch {
-      fail("No room to store this mix. Keep this window open.");
+      setUnsaved(true);
     }
   }
   async function build() {
@@ -117,6 +182,10 @@ export default function OfflineMix({
     load.current = request;
     try {
       checkMix(owner);
+      if (!local.ready.length) {
+        fail("Download a recording with dialogue in this language first.");
+        return;
+      }
       const rows =
         share === "0"
           ? []
@@ -133,6 +202,7 @@ export default function OfflineMix({
       const { all, missing } = candidates(local.ready, rows, lang);
       const result = plan(all, Number(length) * 60000, Number(share), missing);
       if (!result.total) throw Error();
+      result.request = { minutes: length, share };
       finish(false);
       store({ mix: result, position: zero });
     } catch {
@@ -154,6 +224,8 @@ export default function OfflineMix({
       run(false);
       finish(true);
       // A one-clip mix keeps its index. Re-arm that clip for replay too.
+      if (!index && clip && ready && audio.current && !hasNativePlayback())
+        audio.current.currentTime = clip.start / 1000;
       retry((n) => n + 1);
       store({ mix, position: zero });
     } else store({ mix, position: { index: Math.max(0, to), offset: 0 } });
@@ -192,6 +264,21 @@ export default function OfflineMix({
       source.current = undefined;
       fail("Could not play this saved copy. Retry, skip or rebuild.");
     };
+    // A retained blob URL can outlive a download or its permission.
+    const recheck = async () => {
+      if (!permitted()) return false;
+      try {
+        await verifyMixSource(copy, owner, request.signal);
+        return permitted();
+      } catch {
+        if (permitted()) {
+          ended = true;
+          current?.pause();
+          unavailable(copy);
+        }
+        return false;
+      }
+    };
     async function play() {
       if (!clip || !copy) return;
       checkMix(owner);
@@ -203,7 +290,8 @@ export default function OfflineMix({
         }
         source.current?.file.revoke?.();
         source.current = { key: clip.source, file };
-      }
+      } else if (!(await recheck())) return;
+      if (!active() || source.current?.key !== clip.source) return;
       checkMix(owner);
       const firstMs = clip.start + latest.current.position.offset;
       const url = source.current.file.url;
@@ -239,10 +327,21 @@ export default function OfflineMix({
           handleError();
         else complete();
       };
+      let started = false;
       const onPause = () => {
         if (!active() || !player.paused || player.ended) return;
+        started = true;
         sample(true);
         if (active()) run(false);
+      };
+      const onPlay = () => {
+        // A lock-screen resume has already started the native player.
+        // Adopt it so subsequent ticks and clip transitions are observed.
+        if (!player.paused && !player.ended && permitted()) {
+          started = true;
+          if (!playIntent.current) void recheck();
+          run(true);
+        }
       };
       let playRequest = 0;
       const prepare = () => {
@@ -253,9 +352,22 @@ export default function OfflineMix({
           if (!permitted()) return;
           const id = ++playRequest;
           run(true);
-          void player.play().catch(() => {
-            if (playIntent.current && id === playRequest) handleError();
-          });
+          const begin = () => {
+            if (!playIntent.current || id !== playRequest || !permitted())
+              return;
+            void player.play().then(
+              () => {
+                started = true;
+              },
+              () => {
+                if (playIntent.current && id === playRequest) handleError();
+              },
+            );
+          };
+          // The first play uses the freshly checked source and keeps
+          // WebKit's user gesture. A paused file may have been removed.
+          if (!started) begin();
+          else void recheck().then((valid) => valid && begin());
         };
         start.current = startPlaying;
         pause.current = () => {
@@ -267,12 +379,17 @@ export default function OfflineMix({
         if (playIntent.current) startPlaying();
       };
       player.addEventListener("timeupdate", tick);
+      const onFocus = () => void recheck();
+      window.addEventListener("focus", onFocus);
       player.addEventListener("ended", onEnded);
+      if (native) player.addEventListener("play", onPlay);
       player.addEventListener("pause", onPause);
       player.addEventListener("error", handleError);
       detach = () => {
+        window.removeEventListener("focus", onFocus);
         player.removeEventListener("timeupdate", tick);
         player.removeEventListener("ended", onEnded);
+        if (native) player.removeEventListener("play", onPlay);
         player.removeEventListener("pause", onPause);
         player.removeEventListener("error", handleError);
         player.removeEventListener("loadedmetadata", prepare);
@@ -310,7 +427,7 @@ export default function OfflineMix({
           label="Target length"
           value={length}
           onChange={minutes}
-          options={["1", "5", "15"].map((value) => ({
+          options={mixMinutes.map((value) => ({
             value,
             label: value + " min",
           }))}
@@ -343,12 +460,12 @@ export default function OfflineMix({
           <p>{local.failed} unavailable downloads excluded.</p>
         )}
         {error && <p role="alert">{error}</p>}
+        {unsaved && (
+          <p role="alert">No room to store this mix. Keep this window open.</p>
+        )}
         {local && clip && (
           <>
-            <h3>
-              {time(mix.total)} total · {time(mix.saved)} saved
-            </h3>
-            <small>Whole lines only. Unfilled time stays empty.</small>
+            <MixDuration mix={mix} />
             {mix.missing > 0 && (
               <p>
                 {mix.missing} saved lines had no unique timed match on this
@@ -359,8 +476,17 @@ export default function OfflineMix({
             <p>
               {index + 1} of {mix.clips.length} ·{" "}
               {copy?.ep.title ??
-                "Recording unavailable or changed. Skip or rebuild."}
+                "Recording unavailable or changed. Download it again or skip."}
             </p>
+            {copy && (
+              <MixScene
+                key={JSON.stringify([index, clip.source, clip.start, clip.end])}
+                copy={copy}
+                clip={clip}
+                owner={owner}
+                unavailable={unavailable}
+              />
+            )}
             <label>
               Clip position · {time(position.offset)} / {time(lengthMs(clip))}
               <input

@@ -50,6 +50,34 @@ it("never backfills missing saved time or truncates a cue", () => {
   expect(plan([{ ...a, saved: false }], 5000, 0.5).total).toBe(2000);
   expect(plan([a], 1500, 1).clips).toHaveLength(0);
 });
+it("fills ten minutes by time with no repeated cuts", () => {
+  const rows = Array.from({ length: 120 }, (_, i) => ({
+    source: "recording",
+    start: i * 6000,
+    end: i * 6000 + 5000,
+    saved: i % 2 === 0,
+  }));
+  const mix = plan([...rows, ...rows], 600000, 0.5);
+  expect(mix.total).toBe(600000);
+  expect(mix.saved).toBe(300000);
+  expect(mix.clips).toHaveLength(120);
+  expect(new Set(mix.clips.map((c) => c.start)).size).toBe(120);
+});
+
+it("drops unusable target metadata without losing the old position", () => {
+  const mix = plan([a], 60000, 1);
+  const position = { index: 0, offset: 1310 };
+  for (const request of [
+    undefined,
+    null,
+    { minutes: "10", share: "2" },
+    { minutes: "12", share: "1" },
+    { minutes: "1", share: "0" },
+  ]) {
+    const raw = JSON.stringify({ mix: { ...mix, request }, position });
+    expect(restoreMix(raw)).toEqual({ mix, position });
+  }
+});
 it("matches original time and text, using condensed time to play", () => {
   const rows = candidates(
     [copy],

@@ -14,11 +14,17 @@ export type Clip = {
   end: number;
   saved: boolean;
 };
+export const mixMinutes = ["1", "5", "10", "15"] as const;
+export type MixRequest = {
+  minutes: (typeof mixMinutes)[number];
+  share: "0" | "0.5" | "1";
+};
 export type Mix = {
   clips: Clip[];
   total: number;
   saved: number;
   missing: number;
+  request?: MixRequest;
 };
 export type Cursor = { index: number; offset: number };
 export type SavedMix = { mix: Mix; position: Cursor };
@@ -233,13 +239,26 @@ export function restoreMix(raw: string | null): SavedMix | undefined {
     }
     if (total !== mix.total || saved !== mix.saved || total > 15 * 60000)
       return;
+    // A legacy mix can resume without a target. Never infer its original
+    // request from the current settings or from the amount that fit.
+    const request = mix.request;
+    const target = Number(request?.minutes) * 60000;
+    const quota = Number(request?.share) * target;
+    if (
+      !request ||
+      !mixMinutes.includes(request.minutes) ||
+      !["0", "0.5", "1"].includes(request.share) ||
+      saved > quota ||
+      total - saved > target - quota
+    )
+      delete mix.request;
     return { mix, position: clampCursor(mix, position) };
   } catch {
     return undefined;
   }
 }
 
-export async function openMixSource(
+export async function verifyMixSource(
   copy: Copy,
   owner: string,
   signal: AbortSignal,
@@ -250,6 +269,17 @@ export async function openMixSource(
   const sidecar = await resolveSidecar(copy.ep);
   if (copy.source !== (await version(copy.ep, sidecar)))
     throw Error("Recording changed.");
+  checkMix(owner);
+  if (signal.aborted) throw Error("Cancelled");
+  return sidecar;
+}
+
+export async function openMixSource(
+  copy: Copy,
+  owner: string,
+  signal: AbortSignal,
+) {
+  await verifyMixSource(copy, owner, signal);
   checkMix(owner);
   const result = await resolveAudioUrl(copy.ep, signal);
   try {
