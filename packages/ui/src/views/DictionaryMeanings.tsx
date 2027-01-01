@@ -1,7 +1,22 @@
 import { useState } from "react";
+import { hiraganaReading } from "@savi/shared/japanese-reading";
+import { matchesLanguage } from "../lib/languageTag";
 import { partOfSpeechLabel } from "../lib/partOfSpeech";
 import type { DictEntry, DictResponse } from "../lib/types";
 import "../coast/dictionary-meanings.css";
+
+function otherReadings(readings: string[], selected?: string) {
+  const seen = new Set([hiraganaReading(selected?.trim() ?? "")]);
+  const result: string[] = [];
+  for (const raw of readings) {
+    const text = raw.trim();
+    const key = hiraganaReading(text);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    result.push(text);
+  }
+  return result;
+}
 
 function Meanings({
   entry,
@@ -14,7 +29,10 @@ function Meanings({
   lang: string;
   reading?: string;
 }) {
-  const other = entry.readings.filter((r) => r !== reading);
+  const japanese = matchesLanguage(lang, "ja");
+  const other = japanese
+    ? otherReadings(entry.readings, reading)
+    : entry.readings.filter((r) => r !== reading);
   const [expanded, setExpanded] = useState(false);
   const groups: { label: string; start: number; meanings: string[] }[] = [];
   const senses = entry.senses.filter((sense) => sense.glosses.length);
@@ -32,6 +50,12 @@ function Meanings({
     <section className="reader-meanings" aria-label="Dictionary meanings">
       {other.length > 0 && (
         <p className="reading-dict-reading" lang={lang}>
+          {japanese && (
+            <small lang="en">
+              {reading?.trim() ? "Other" : "Dictionary"}{" "}
+              {other.length === 1 ? "reading" : "readings"}{" "}
+            </small>
+          )}
           {other.join(" · ")}
         </p>
       )}

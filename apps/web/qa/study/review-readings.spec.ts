@@ -46,6 +46,8 @@ for (const mode of ["mixed", "episode"]) {
       await expect(tomorrow).toHaveCount(2);
       await tomorrow.first().click();
       await expect(help).toContainText(/whole word.*bright.*day/);
+      const alternate = help.locator(".reading-dict-reading");
+      await expect(alternate).toHaveText("Other reading あす");
       await help.scrollIntoViewIfNeeded();
       expect(
         await help.evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
@@ -55,6 +57,7 @@ for (const mode of ["mixed", "episode"]) {
       await tomorrow.last().press("Enter");
       await expect(tomorrow.last()).toHaveAttribute("aria-expanded", "true");
       await expect(help.getByText("あす", { exact: true })).toBeVisible();
+      await expect(alternate).toHaveText("Other reading あした");
       await expect(help).not.toContainText("whole word");
       await button("Card details").click();
       const details = page.getByRole("dialog", { name: "Card details" });
