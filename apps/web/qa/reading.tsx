@@ -4,6 +4,7 @@ import { configureYouTubePreview } from "@ui/lib/youTubePreview";
 import { learnerKey, observe } from "@ui/lib/localEvidence";
 import { configureReadingTranscription } from "@ui/lib/readingImportMedia";
 import { sampleAudio } from "./sampleAudio";
+import { fixtureSpeechModel } from "./fixtureSpeechModel";
 import { createRoot } from "react-dom/client";
 import { useState } from "react";
 import "../src/index.css";
@@ -178,6 +179,9 @@ function App() {
                 enabled: false,
                 busy: false,
                 error: "",
+                model: fixtureOptions.has("speechModel")
+                  ? fixtureSpeechModel
+                  : undefined,
                 change: (enabled) =>
                   sessionStorage.setItem("qa.listen", String(enabled)),
               }

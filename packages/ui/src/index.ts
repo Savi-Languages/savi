@@ -5,6 +5,7 @@
 // UI via a host — `pnpm --filter @savi/web dev` or `pnpm dev` (desktop).
 
 export type { LanguagePackClient } from "./views/LanguagePack";
+export type { SpeechModelClient } from "./views/BackgroundModel";
 export { default as App } from "./App";
 // Individual views are also exported so a host can compose a subset.
 // `api` = cloud (words); `daemonApi` = local daemon (re-listen). The desktop

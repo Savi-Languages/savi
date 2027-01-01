@@ -1,14 +1,15 @@
 import { useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { applyListening, speechModel } from "./listeningDevice";
 
 // A previous account's shutdown must complete before a new session
 // restores its device preference, even through a quick remount.
 let pending = Promise.resolve();
-function apply(enabled: boolean) {
-  const request = pending.then(() =>
-    invoke<void>("set_background_listening", { enabled }),
+function apply(enabled: boolean, restore?: string) {
+  const request = pending.then(() => applyListening(enabled, restore));
+  pending = request.then(
+    () => undefined,
+    () => undefined,
   );
-  pending = request.catch(() => {});
   return request;
 }
 
@@ -21,16 +22,16 @@ export function useListening(owner: string) {
     let active = true;
     setBusy(true);
     setError("");
-    let restore = false;
+    let restore = "no";
     try {
-      restore = localStorage.getItem(key) === "yes";
+      restore = localStorage.getItem(key) ?? "no";
     } catch {
       // Without a readable preference, never start listening.
     }
-    void apply(restore)
+    void apply(restore === "yes" || restore.startsWith("managed:"), restore)
       .then(
-        () => {
-          if (active) setEnabled(restore);
+        (choice) => {
+          if (active) setEnabled(choice !== "no");
         },
         () => {
           if (active)
@@ -50,10 +51,10 @@ export function useListening(owner: string) {
     setBusy(true);
     setError("");
     try {
-      await apply(next);
+      const choice = await apply(next);
       setEnabled(next);
       try {
-        localStorage.setItem(key, next ? "yes" : "no");
+        localStorage.setItem(key, choice);
       } catch {
         setError("Changed for this session only. Check again after restart.");
       }
@@ -63,5 +64,5 @@ export function useListening(owner: string) {
       setBusy(false);
     }
   }
-  return { enabled, busy, error, change };
+  return { enabled, busy, error, change, model: speechModel };
 }

@@ -1,8 +1,5 @@
 use super::*;
 
-#[path = "model_file.rs"]
-mod model_file;
-
 /// Daemon settings persisted in the app config dir. First run generates a
 /// token and sensible paths; users edit the JSON to add TLS cert paths
 /// (scripts/operations/setup-tls.sh) or point at a player build.
@@ -22,79 +19,10 @@ pub(super) struct DaemonSettings {
     pub(super) tls_cert: Option<PathBuf>,
     pub(super) tls_key: Option<PathBuf>,
     pub(super) static_dir: Option<PathBuf>,
-    /// GGML whisper model for ambient exposure. Unset (the default) resolves
-    /// to `<app-data>/models/ggml-small.bin`, which `auto_download_model`
-    /// fetches on first run if it isn't there.
+    /// An explicit local file always wins. Ignore the legacy automatic
+    /// download flag, which was set on first run without user consent.
     #[serde(default)]
     pub(super) whisper_model: Option<PathBuf>,
-    /// Fetch the speech model in the background when it's missing. On by
-    /// default: ambient capture is a headline feature and a silent "off"
-    /// because a file wasn't there is a bad first run. Set false to keep the
-    /// ~466 MB off a metered connection and install it by hand.
-    #[serde(default = "default_true")]
-    pub(super) auto_download_model: bool,
-}
-
-fn default_true() -> bool {
-    true
-}
-
-/// Where the model comes from, and the floor a plausible one clears.
-///
-/// `small` is the size/quality knee for this job: `base` mishears enough
-/// Spanish to poison vocabulary data, `medium` triples the download and the
-/// per-window latency for a transcript nobody reads directly.
-const WHISPER_MODEL_URL: &str =
-    "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin";
-
-const WHISPER_MODEL_MIN_BYTES: u64 = 100 * 1024 * 1024;
-
-/// Download the speech model in the background.
-///
-/// Deliberately the SHELL's job, not the daemon's. The daemon is built to make
-/// no outbound requests at all (it doesn't even fetch JWKS — the webview
-/// provisions those), and a 466 MB HTTP client is not the thing to put in it.
-/// The shell already owns the app-data directory and already resolves this
-/// path before handing it over, so the responsibility is where it was anyway.
-pub(super) fn spawn_model_download(dest: PathBuf) {
-    std::thread::spawn(move || match download_model(&dest) {
-        Ok(bytes) => eprintln!(
-            "savi: whisper model ready ({bytes} bytes) — \
-             ambient capture will start shortly"
-        ),
-        Err(e) => eprintln!(
-            "savi: whisper model download failed ({e}); ambient stays off. \
-                 Drop a GGML model at {} to enable it.",
-            dest.display()
-        ),
-    });
-}
-
-fn download_model(
-    dest: &std::path::Path,
-) -> Result<u64, Box<dyn std::error::Error>> {
-    if dest.exists() {
-        return Ok(0);
-    }
-    if let Some(parent) = dest.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    eprintln!(
-        "savi: downloading whisper model (~466 MB, one time) → {}",
-        dest.display()
-    );
-
-    let response = ureq::get(WHISPER_MODEL_URL).call()?;
-    let expected: Option<u64> = response
-        .header("content-length")
-        .and_then(|v| v.parse::<u64>().ok());
-
-    Ok(model_file::publish(
-        dest,
-        response.into_reader(),
-        expected,
-        WHISPER_MODEL_MIN_BYTES,
-    )?)
 }
 
 fn default_cloud_url() -> String {
@@ -127,9 +55,39 @@ impl DaemonSettings {
             tls_key: None,
             static_dir: None,
             whisper_model: None,
-            auto_download_model: true,
         };
         std::fs::write(&path, serde_json::to_string_pretty(&settings)?)?;
         Ok(settings)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn first_start_does_not_authorize_a_model_request() {
+        let home = tempfile::tempdir().unwrap();
+        let cfg =
+            DaemonSettings::load_or_create(home.path(), home.path()).unwrap();
+        let saved = serde_json::to_value(cfg).unwrap();
+        assert!(saved.get("auto_download_model").is_none());
+    }
+
+    #[test]
+    fn old_defaults_are_not_consent_and_custom_paths_survive() {
+        let home = tempfile::tempdir().unwrap();
+        let cfg =
+            DaemonSettings::load_or_create(home.path(), home.path()).unwrap();
+        let mut saved = serde_json::to_value(cfg).unwrap();
+        saved["whisper_model"] = "local.bin".into();
+        for old in [true, false] {
+            saved["auto_download_model"] = old.into();
+            let cfg: DaemonSettings =
+                serde_json::from_value(saved.clone()).unwrap();
+            assert_eq!(cfg.whisper_model, Some(PathBuf::from("local.bin")));
+            let now = serde_json::to_value(cfg).unwrap();
+            assert!(now.get("auto_download_model").is_none());
+        }
     }
 }

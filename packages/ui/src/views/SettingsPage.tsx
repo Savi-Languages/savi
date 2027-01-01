@@ -443,7 +443,7 @@ export default function SettingsPage({
             hidden={
               !(
                 "background listening practice apps deliberate " +
-                "activity recording tray consent"
+                "activity recording tray consent whisper model offline"
               ).includes(filter)
             }
           >

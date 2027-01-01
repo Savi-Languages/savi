@@ -17,7 +17,19 @@ It binds **loopback only** (`127.0.0.1`; see [Auth & posture](#auth--posture)).
 
 ## Ambient exposure (no HTTP surface)
 
-Beyond the routes below, the daemon normally runs an **always-on ambient pipeline** (SV-18): a per-process system-audio tap (`tap::hub::TapHub` — Core Audio process taps on macOS 14.4+, WASAPI process loopback on Windows 10 build 20348+) feeds a VAD gate, speech windows are transcribed **on device** (whisper.cpp behind the `whisper` cargo feature; model path via `whisper_model` in the daemon config, default probe `<app-data>/models/ggml-small.bin`), and the detected-language transcript is tokenized into `TokenEncounter`s with `source: "ambient:<processIdentity>"` — a Spanish song on Spotify becomes `es` exposure, an English podcast `en` exposure. The identity is the OS's own name for the emitting process: a bundle id on macOS (`ambient:com.spotify.client`), an executable filename on Windows (`ambient:spotify.exe`). Which detected languages are kept is the **live** ambient-language scope: seeded from the daemon config (every analyzable language except English) and narrowed at runtime by the desktop webview to the language actually being studied, via [`POST /v2/config/ambient-langs`](post-config-ambient-langs.md). Raw audio exists only in memory and transcript text is dropped after tokenization; nothing ambient is ever stored or synced except the token rows. While a capture session records ([`POST /v2/capture/start`](post-capture-start.md) with `audio: true`), the hub **focuses on the browser family exclusively** (attached synchronously in the start request — no delay) and ambient transcription pauses, resuming at finish. Missing feature/model/tap simply disables the pipeline with a log line.
+Desktop background listening (SV-18 and SV-79) starts disabled on a new
+installation. Settings → Background listening shows the model size, license,
+free space and platform requirements. Only an explicit download contacts
+Hugging Face. A separate listening choice loads the verified local model.
+Stopping listening leaves deliberate recordings alone. Removing the managed
+model requires listening to be off and a restart releases the decoder.
+Reinstalling requires fresh permission for each account on the computer.
+
+The desktop honors an explicit `whisper_model` path and existing
+`<app-data>/models/ggml-small.bin` files. Manage these files outside Soak.
+A standalone daemon can still wait for a configured local file.
+
+When listening is enabled, a per-process system-audio tap (`tap::hub::TapHub` — Core Audio process taps on macOS 14.4+, WASAPI process loopback on Windows 10 build 20348+) feeds a VAD gate, speech windows are transcribed **on device** (whisper.cpp behind the `whisper` cargo feature), and the detected-language transcript is tokenized into `TokenEncounter`s with `source: "ambient:<processIdentity>"` — a Spanish song on Spotify becomes `es` exposure, an English podcast `en` exposure. The identity is the OS's own name for the emitting process: a bundle id on macOS (`ambient:com.spotify.client`), an executable filename on Windows (`ambient:spotify.exe`). Which detected languages are kept is the **live** ambient-language scope: seeded from the daemon config (every analyzable language except English) and narrowed at runtime by the desktop webview to the language actually being studied, via [`POST /v2/config/ambient-langs`](post-config-ambient-langs.md). Raw audio exists only in memory and transcript text is dropped after tokenization; nothing ambient is ever stored or synced except the token rows. While a capture session records ([`POST /v2/capture/start`](post-capture-start.md) with `audio: true`), the hub **focuses on the browser family exclusively** (attached synchronously in the start request — no delay) and ambient transcription pauses, resuming at finish. If the local decoder cannot load, the desktop leaves listening off.
 
 ## Two-level event model
 

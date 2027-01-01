@@ -1,9 +1,13 @@
+#[path = "desktop/ambient_model.rs"]
+mod ambient_model;
 #[path = "desktop/capture_events.rs"]
 mod capture_events;
 #[path = "desktop/connection.rs"]
 mod connection;
 #[path = "desktop/diagnostics.rs"]
 mod diagnostics;
+#[path = "desktop/model_commands.rs"]
+mod model_commands;
 #[path = "desktop/run_marker.rs"]
 mod run_marker;
 #[path = "desktop/settings.rs"]
@@ -20,7 +24,7 @@ use diagnostics::truncate_for_log;
 #[cfg(test)]
 use run_marker::UNCLEAN_MARKER;
 use run_marker::{claim_run_marker, clear_run_marker};
-use settings::{spawn_model_download, DaemonSettings};
+use settings::DaemonSettings;
 
 mod cloud_sync;
 
@@ -248,7 +252,8 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             get_today_stats,
-            set_background_listening,
+            model_commands::set_background_listening,
+            model_commands::manage_speech_model,
             language_pack,
             record_system_audio,
             get_server_info,
@@ -335,21 +340,13 @@ pub fn run() {
                 .ok()
                 .filter(|s| !s.trim().is_empty())
                 .unwrap_or_else(|| settings.cloud_url.clone());
-            // Ambient exposure model: the explicit setting wins, else the
-            // conventional drop location. Note this is now the EXPECTED path
-            // whether or not the file is there yet — the daemon waits for it,
-            // and the download below may still be running.
-            let whisper_model = settings.whisper_model.clone().or_else(|| {
-                app.path()
-                    .app_data_dir()
-                    .ok()
-                    .map(|d| d.join("models").join("ggml-small.bin"))
-            });
-            if let Some(model) = whisper_model.clone() {
-                if !model.exists() && settings.auto_download_model {
-                    spawn_model_download(model);
-                }
-            }
+            // Resolve local files only. Installation is a separate, explicit
+            // action in Background listening, never a side effect of startup.
+            let model = ambient_model::AmbientModel::new(
+                &data_dir,
+                settings.whisper_model.clone(),
+            );
+            app.manage(std::sync::Arc::new(model));
             let server_config = savi_daemon::ServerConfig {
                 library_dir: settings.library_dir.clone(),
                 db_path: settings.db_path.clone(),
@@ -357,7 +354,9 @@ pub fn run() {
                 default_lang: settings.default_lang.clone(),
                 anki_url: settings.anki_url.clone(),
                 cloud_url,
-                whisper_model,
+                // The desktop verifies and loads on first use. Never let
+                // the standalone daemon poll an unverified managed file.
+                whisper_model: None,
                 // Not exposed in daemon.json yet: the default (every analyzed
                 // language except English) is right for both builders, and a
                 // wrong value here silently drops the language you study.
@@ -498,11 +497,3 @@ mod no_proxy_tests;
 #[cfg(test)]
 #[path = "desktop/log_tests.rs"]
 mod log_tests;
-
-#[tauri::command]
-fn set_background_listening(
-    hub: tauri::State<'_, std::sync::Arc<savi_daemon::tap::hub::TapHub>>,
-    enabled: bool,
-) {
-    hub.set_ambient_enabled(enabled);
-}

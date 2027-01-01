@@ -349,13 +349,10 @@ impl AppState {
 /// Boot the ambient exposure pipeline when everything it needs exists: the
 /// `whisper` feature, a readable model file, and a platform with taps. Any
 /// missing piece disables it with one log line — capture recording is
-/// unaffected either way. The always-on hub also means the system-audio TCC
-/// prompt fires here, at daemon start, rather than at first capture.
+/// unaffected either way.
 ///
-/// A CONFIGURED-but-absent model is not a failure: the desktop shell fetches
-/// it in the background on first run, so this waits rather than deciding
-/// "off" forever at boot. The shell renames the finished file into place
-/// atomically, so seeing the path at all means the download completed.
+/// The standalone daemon can wait for a manually configured file. The
+/// desktop leaves this unset and starts the engine on first use instead.
 pub(super) fn start_ambient_if_configured(state: &Arc<AppState>) {
     // Platforms with a real `tap` adapter. Elsewhere the hub is inert (its
     // enumerator returns nothing), so starting the pipeline would spin a
@@ -369,7 +366,7 @@ pub(super) fn start_ambient_if_configured(state: &Arc<AppState>) {
     };
 
     if model.exists() {
-        start_ambient_with_model(state, &model);
+        state.start_local_ambient(&model);
         return;
     }
 
@@ -384,38 +381,45 @@ pub(super) fn start_ambient_if_configured(state: &Arc<AppState>) {
         loop {
             tick.tick().await;
             if model.exists() {
-                start_ambient_with_model(&state, &model);
+                state.start_local_ambient(&model);
                 return;
             }
         }
     });
 }
 
-/// Start the pipeline against a model that is present on disk.
-fn start_ambient_with_model(state: &Arc<AppState>, model: &std::path::Path) {
-    #[cfg(feature = "whisper")]
-    {
-        let transcriber = match transcribe::WhisperTranscriber::new(model) {
-            Ok(t) => Arc::new(t) as Arc<dyn transcribe::Transcriber>,
-            Err(e) => {
-                eprintln!("savi: ambient exposure off ({e})");
-                return;
-            }
-        };
-        let events = state.tap_hub.start_ambient();
-        // Leaked deliberately: the pipeline lives for the daemon's lifetime.
-        std::mem::forget(ambient::start_ambient_engine(
-            state.clone(),
-            transcriber,
-            events,
-        ));
-        eprintln!("savi: ambient exposure ON (model {})", model.display());
-    }
-    #[cfg(not(feature = "whisper"))]
-    {
-        let _ = (state, model);
-        eprintln!(
-            "savi: ambient exposure off (built without the whisper feature)"
-        );
+impl AppState {
+    /// Start the pipeline once for a verified local path. Callers serialize
+    /// startup and keep the tap disabled until the decoder is ready.
+    pub fn start_local_ambient(
+        self: &Arc<Self>,
+        model: &std::path::Path,
+    ) -> bool {
+        let state = self;
+        #[cfg(feature = "whisper")]
+        {
+            let transcriber = match transcribe::WhisperTranscriber::new(model) {
+                Ok(t) => Arc::new(t) as Arc<dyn transcribe::Transcriber>,
+                Err(e) => {
+                    eprintln!("savi: ambient exposure off ({e})");
+                    return false;
+                }
+            };
+            let events = state.tap_hub.start_ambient();
+            // The pipeline lives for the daemon's lifetime.
+            std::mem::forget(ambient::start_ambient_engine(
+                state.clone(),
+                transcriber,
+                events,
+            ));
+            eprintln!("savi: ambient exposure ON (model {})", model.display());
+            true
+        }
+        #[cfg(not(feature = "whisper"))]
+        {
+            let _ = (state, model);
+            eprintln!("savi: ambient exposure off (no whisper feature)");
+            false
+        }
     }
 }

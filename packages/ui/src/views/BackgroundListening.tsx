@@ -4,8 +4,14 @@ import { useConsentState } from "../lib/captureConsent";
 import Icon from "./Icon";
 import ReadingDialog from "./ReadingDialog";
 import { PreferencePage } from "./SettingsGroup";
+import {
+  BackgroundModel,
+  useBackgroundModel,
+  type SpeechModelClient,
+} from "./BackgroundModel";
 
 export interface ListeningControl {
+  model?: SpeechModelClient;
   enabled: boolean;
   busy: boolean;
   error: string;
@@ -22,6 +28,7 @@ export default function BackgroundListening({
   count: number;
 }) {
   const consent = useConsentState();
+  const status = useBackgroundModel(control?.model);
   const [view, setView] = useState<"tray" | "alert" | "consent" | null>(null);
   const close = () => setView(null);
   if (!control)
@@ -48,7 +55,7 @@ export default function BackgroundListening({
           role="switch"
           aria-label="Listen on this computer"
           checked={control.enabled}
-          disabled={control.busy}
+          disabled={control.busy || (!control.enabled && !status.ready)}
           onChange={(e) => control.change(e.currentTarget.checked)}
         />
       </label>
@@ -58,6 +65,9 @@ export default function BackgroundListening({
         sentence excerpts have their own controls. Recordings you start
         separately keep running until stopped.
       </p>
+      {control.model && (
+        <BackgroundModel status={status} listening={control.enabled} />
+      )}
       <h2 className="pref-subtitle">Deliberate practice</h2>
       <details className="settings-group">
         <summary>
