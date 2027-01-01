@@ -13,6 +13,7 @@ export { default as App } from "./App";
 export { api, daemonApi, drive, drainSoon } from "./lib/instances";
 export { ApiClient, ApiError, describeError } from "./lib/api";
 export { configureArticleReader } from "./lib/articleReader";
+export { configureYouTubePreview } from "./lib/youTubePreview";
 export { fitId, fitProp } from "./lib/driveProperties";
 export { DriveClient, DriveError } from "./lib/drive";
 export type { DriveFile, MintedToken, SaviAppProperties } from "./lib/drive";

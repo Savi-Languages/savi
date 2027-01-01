@@ -89,10 +89,20 @@ test("article opt-in keeps a selection and its source local", async ({
     ).toHaveCount(0);
     await expect(button("Save selection")).toBeDisabled();
     await article.focus();
+    await expect(article).toBeFocused();
     await article.evaluate((el: HTMLTextAreaElement) =>
       el.setSelectionRange(0, 0),
     );
     for (const _letter of selection) await article.press("Shift+ArrowRight");
+    const selected = () =>
+      article.evaluate((el: HTMLTextAreaElement) =>
+        el.value.slice(el.selectionStart, el.selectionEnd),
+      );
+    await expect.poll(selected).toBe(selection);
+    await article.press("Shift+ArrowLeft");
+    await expect.poll(selected).toBe(selection.slice(0, -1));
+    await article.press("Shift+ArrowRight");
+    await expect.poll(selected).toBe(selection);
     await expect(button("Save selection")).toBeEnabled();
     await page.screenshot({
       path: info.outputPath("article-" + theme + ".png"),

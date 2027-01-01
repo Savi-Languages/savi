@@ -25,6 +25,8 @@ import { RetryWordDetails } from "./RetryWordDetails";
 import { formatReaderTime as time, linkedPassage } from "./readerActions";
 import { useReaderAudio } from "./useReaderAudio";
 import { useLocalVideo } from "./useLocalVideo";
+import { YouTubePreview } from "./YouTubePreview";
+import { youTubePreviewEnabled } from "../../lib/youTubePreview";
 import { useReaderEvidence } from "./useReaderEvidence";
 import { useReaderExports } from "./useReaderExports";
 import { useReaderPlayback } from "./useReaderPlayback";
@@ -171,6 +173,21 @@ export function ReaderSession({
     run,
   });
   const { location, setLocation, jump, scroll, followingAudio } = viewport;
+  const [preview, setPreview] = useState<{
+    index: number;
+    book: typeof doc;
+    scope: string;
+  }>();
+  const canPreview =
+    youTubePreviewEnabled() && !!video.choose && !video.clip && !selection;
+  const cue =
+    canPreview && preview?.book === doc && preview.scope === repository.scope
+      ? preview.index
+      : undefined;
+  useEffect(() => {
+    if (preview && cue === undefined) setPreview(undefined);
+  }, [preview, cue]);
+  const dismissPreview = useCallback(() => setPreview(undefined), []);
   const {
     evidence,
     evidenceByIndex,
@@ -223,6 +240,7 @@ export function ReaderSession({
     evidenceByIndex.get(studyIndex),
     playback.playing,
     dock?.hidden ||
+      cue !== undefined ||
       !!selection ||
       settings ||
       contents ||
@@ -404,6 +422,18 @@ export function ReaderSession({
         chooseVideo={
           video.choose ? (file) => video.choose?.(file, location) : undefined
         }
+        previewYouTube={
+          canPreview
+            ? () => {
+                const index =
+                  listen && currentPassage >= 0 ? currentPassage : location;
+                if (doc.sentences[index]?.startMs === undefined) return;
+                // Cancel any pending file read before switching sources.
+                video.close();
+                setPreview({ index, book: doc, scope: repository.scope });
+              }
+            : undefined
+        }
         controller={controller}
         audioSource={audioSource}
         listen={listen}
@@ -427,6 +457,17 @@ export function ReaderSession({
             ×
           </button>
         </div>
+      )}
+      {cue !== undefined && doc.sentences[cue]?.startMs !== undefined && (
+        <YouTubePreview
+          text={doc.sentences[cue].text}
+          startMs={doc.sentences[cue].startMs}
+          onClose={dismissPreview}
+          onStudy={() => {
+            dismissPreview();
+            openDictionary(cue);
+          }}
+        />
       )}
       {selection && (
         <BookWordStudy

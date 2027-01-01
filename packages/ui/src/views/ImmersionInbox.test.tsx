@@ -136,6 +136,50 @@ it("checks ownership before requesting or showing text", async () => {
   expect(save).not.toHaveBeenCalled();
 });
 
+it("extends a keyboard selection by whole characters", async () => {
+  const { save } = articleSetup(async () =>
+    Response.json({
+      query: {
+        pages: [
+          {
+            ns: 0,
+            pageid: 5,
+            title: "Paper Moon",
+            extract: "春🌙か\u3099来た。",
+          },
+        ],
+      },
+    }),
+  );
+  save.mockRejectedValueOnce(Error("Storage full"));
+  fireEvent.click(screen.getByText("Allow once and read"));
+  const area = (await screen.findByLabelText(
+    /Select a passage/,
+  )) as HTMLTextAreaElement;
+  const button = screen.getByText("Save selection");
+  area.focus();
+  area.setSelectionRange(1, 1);
+  function extend(key: string) {
+    fireEvent.keyDown(area, { key, shiftKey: true });
+    fireEvent.keyUp(area, { key, shiftKey: true });
+  }
+  extend("ArrowRight");
+  expect(area.selectionEnd).toBe(3);
+  expect(button).toHaveProperty("disabled", false);
+  extend("ArrowLeft");
+  expect(button).toHaveProperty("disabled", true);
+  extend("ArrowLeft");
+  expect(area.selectionStart).toBe(0);
+  extend("ArrowRight");
+  extend("ArrowRight");
+  extend("ArrowRight");
+  expect(area.selectionEnd).toBe(5);
+  expect(save).not.toHaveBeenCalled();
+  fireEvent.click(button);
+  await screen.findByText("Storage full");
+  expect(save).toHaveBeenCalledWith("🌙か\u3099", url);
+});
+
 it("saves only the confirmed highlight and permits retry", async () => {
   const { save } = articleSetup(async () => valid());
   const entry = { ...item, articleSource: url };

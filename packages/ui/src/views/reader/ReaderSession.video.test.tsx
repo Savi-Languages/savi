@@ -8,6 +8,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { ReaderSession } from "./ReaderSession";
+import { configureYouTubePreview } from "../../lib/youTubePreview";
 import { emptyReadingProgress, type ReadingRecord } from "../../lib/reading";
 import { ReadingRepository } from "../../lib/readingRepository";
 import { Cache, doc } from "../../lib/readingRepository.testFixtures";
@@ -55,6 +56,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  configureYouTubePreview(false);
   local.audio = "";
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -93,6 +95,71 @@ function open(timed = true, drive = false) {
   );
   return { ...view, save, back, initial };
 }
+it("never offers outside players on an unconfigured host", () => {
+  open();
+  expect(screen.queryByText("YouTube preview")).toBeNull();
+});
+
+it("requests consent for the selected occurrence and stops on close", () => {
+  configureYouTubePreview(true);
+  const { container, save } = open();
+  const openPlayer = () => fireEvent.click(screen.getByText("YouTube preview"));
+  openPlayer();
+  expect(screen.getByRole("dialog")).toHaveProperty(
+    "textContent",
+    expect.stringContaining("00:03"),
+  );
+  const input = screen.getByLabelText("Public YouTube link");
+  const allow = screen.getByText("Allow this video once");
+  fireEvent.change(input, {
+    target: { value: "https://example.test/private" },
+  });
+  expect(allow).toHaveProperty("disabled", true);
+  expect(screen.queryByText("Open in browser")).toBeNull();
+  fireEvent.change(input, {
+    target: { value: "https://youtu.be/Example_Q-A" },
+  });
+  expect(container.querySelector("iframe")).toBeNull();
+  fireEvent.click(allow);
+  const frame = screen.getByTitle("YouTube video") as HTMLIFrameElement;
+  expect(frame.src).toBe(
+    "https://www.youtube-nocookie.com/embed/Example_Q-A?playsinline=1&start=3",
+  );
+  expect(frame.getAttribute("sandbox")).toBe("allow-scripts allow-same-origin");
+  expect(frame.getAttribute("referrerpolicy")).toBe("strict-origin");
+  const handoff = screen.getByText("Open in browser");
+  expect(handoff.getAttribute("href")).toBe(
+    "https://www.youtube.com/watch?v=Example_Q-A&t=3s",
+  );
+  expect(handoff.getAttribute("rel")).toBe("noopener noreferrer");
+  fireEvent.click(screen.getByText("Turn off and close"));
+  expect(container.querySelector("iframe")).toBeNull();
+  expect(save).not.toHaveBeenCalled();
+  openPlayer();
+  expect(screen.getByLabelText("Public YouTube link")).toHaveProperty(
+    "value",
+    "",
+  );
+  expect(container.querySelector("iframe")).toBeNull();
+});
+
+it("removes the player before local playback or page hide", async () => {
+  configureYouTubePreview(true);
+  const { container } = open();
+  fireEvent.click(screen.getByText("YouTube preview"));
+  fireEvent.change(screen.getByLabelText("Public YouTube link"), {
+    target: { value: "https://youtu.be/Example_Q-A" },
+  });
+  fireEvent.click(screen.getByText("Allow this video once"));
+  expect(container.querySelector("iframe")).toBeTruthy();
+  fireEvent(window, new Event("pagehide"));
+  expect(container.querySelector("iframe")).toBeNull();
+  choose();
+  await screen.findByLabelText("Local video");
+  expect(screen.queryByText("YouTube preview")).toBeNull();
+  expect(local.create).toHaveBeenCalledOnce();
+});
+
 it("offers a session video for timed text alongside Choose audio", () => {
   open();
   expect(screen.getByLabelText("Choose audio")).toBeTruthy();

@@ -1,0 +1,42 @@
+.reading-youtube {
+  display: grid;
+  gap: 16px;
+  color: var(--coast-ink);
+  overflow-wrap: anywhere;
+}
+.reading-youtube label {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.reading-youtube input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 12px;
+  border-radius: 14px;
+  color: var(--coast-ink);
+  background: var(--coast-soft);
+}
+.reading-youtube iframe {
+  display: block;
+  width: 100%;
+  min-width: 200px;
+  min-height: 200px;
+  aspect-ratio: 16 / 9;
+  border: 0;
+}
+.reading-youtube a,
+.reading-youtube button {
+  display: grid;
+  place-items: center;
+  min-height: 44px;
+  color: var(--coast-focus);
+  white-space: normal;
+}
+.reading-youtube a {
+  text-decoration: underline;
+}
+.reading-youtube [role="alert"] {
+  color: var(--coast-danger);
+}

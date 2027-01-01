@@ -1,5 +1,6 @@
 import { loadAudioSync } from "@ui/lib/audioSyncSettings";
 import { configureArticleReader } from "@ui/lib/articleReader";
+import { configureYouTubePreview } from "@ui/lib/youTubePreview";
 import { learnerKey, observe } from "@ui/lib/localEvidence";
 import { configureReadingTranscription } from "@ui/lib/readingImportMedia";
 import { sampleAudio } from "./sampleAudio";
@@ -32,6 +33,8 @@ import { serveReadingReview } from "./serveReadingReview";
 const fixture = createReadingQaFixture();
 if (new URLSearchParams(location.search).has("article"))
   configureArticleReader(window.fetch.bind(window));
+if (new URLSearchParams(location.search).has("youtube"))
+  configureYouTubePreview(true);
 const {
   wordHistory,
   firstEncounter,

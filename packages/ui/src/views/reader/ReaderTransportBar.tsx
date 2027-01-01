@@ -26,6 +26,7 @@ export function ReaderTransportBar({
   audio,
   video,
   chooseVideo,
+  previewYouTube,
   controller,
   audioSource,
   listen,
@@ -47,6 +48,7 @@ export function ReaderTransportBar({
   audio: RefObject<HTMLAudioElement | null>;
   video: boolean;
   chooseVideo?: (file: File | undefined) => void;
+  previewYouTube?: () => void;
   controller: RefObject<ReadingPlayer | null>;
   audioSource: ReaderAudio;
   listen: boolean;
@@ -173,6 +175,11 @@ export function ReaderTransportBar({
                 }}
               />
             </label>
+          )}
+          {previewYouTube && (
+            <button className="reading-file-button" onClick={previewYouTube}>
+              YouTube preview
+            </button>
           )}
           {!doc.source &&
             record.progress.audioFileId &&

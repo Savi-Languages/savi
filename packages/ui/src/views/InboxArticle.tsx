@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { articleSource, readArticle } from "../lib/articleReader";
 import type { ImmersionInbox } from "../lib/immersionInbox";
 import ReadingDialog from "./ReadingDialog";
@@ -23,6 +23,43 @@ export default function InboxArticle({
   const [failed, fail] = useState(false);
   const pending = useRef<AbortController | null>(null);
   const source = articleSource(input);
+
+  function highlight(area: HTMLTextAreaElement) {
+    select(area.value.slice(area.selectionStart, area.selectionEnd));
+  }
+  function extend(event: KeyboardEvent<HTMLTextAreaElement>) {
+    const { key, shiftKey, ctrlKey, metaKey, altKey } = event;
+    const area = event.currentTarget;
+    if (
+      !shiftKey ||
+      ctrlKey ||
+      metaKey ||
+      altKey ||
+      (key !== "ArrowLeft" && key !== "ArrowRight") ||
+      typeof Intl.Segmenter !== "function"
+    )
+      return;
+    // Read-only fields do not consistently extend their range with Shift.
+    // Keep the original anchor and move the other end by one grapheme.
+    const { selectionStart, selectionEnd, selectionDirection } = area;
+    const backward = selectionDirection === "backward";
+    const anchor = backward ? selectionEnd : selectionStart;
+    const cursor = backward ? selectionStart : selectionEnd;
+    const right = key === "ArrowRight";
+    const segments = new Intl.Segmenter(undefined, {
+      granularity: "grapheme",
+    }).segment(area.value);
+    const next = segments.containing(right ? cursor : cursor - 1);
+    event.preventDefault();
+    if (!next) return;
+    const edge = next.index + (right ? next.segment.length : 0);
+    area.setSelectionRange(
+      Math.min(edge, anchor),
+      Math.max(edge, anchor),
+      edge < anchor ? "backward" : "forward",
+    );
+    highlight(area);
+  }
 
   useLayoutEffect(() => () => pending.current?.abort(), [store]);
   function close() {
@@ -63,11 +100,10 @@ export default function InboxArticle({
                 readOnly
                 spellCheck={false}
                 value={text}
-                onSelect={({ currentTarget: area }) => {
-                  select(
-                    area.value.slice(area.selectionStart, area.selectionEnd),
-                  );
-                }}
+                onKeyDown={extend}
+                onKeyUp={(event) => highlight(event.currentTarget)}
+                onSelect={(event) => highlight(event.currentTarget)}
+                onPointerUp={(event) => highlight(event.currentTarget)}
               />
             </label>
             <small>
