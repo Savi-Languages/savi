@@ -110,7 +110,7 @@ export async function recoveryAlerts(page, expect) {
 }
 
 // Ten seconds of silent PCM exercise the real media decoder.
-function silence() {
+export function silence() {
   const length = 80000;
   const wav = Buffer.alloc(44 + length, 128);
   wav.write("RIFF", 0);

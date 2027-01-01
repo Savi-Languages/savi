@@ -31,6 +31,7 @@ import { sourceString } from '@/lib/util';
 import { TimedRecordingInProgressError } from '../audio-recorder';
 import type { VideoBinding } from './VideoBinding';
 import { updatePosition } from './update-position';
+import { openSaved } from './open-saved';
 import { RecordingState, startAudioRecordingErrorResponse } from './recording';
 import { notifyRequestingActiveTabPermission, captureStream, sendAudioBase64 } from './mining';
 
@@ -40,11 +41,17 @@ export function subscribeCommands(binding: VideoBinding) {
         sender: Browser.runtime.MessageSender,
         sendResponse: (response?: any) => void
     ) => {
-        if (request.sender === 'savi-extension-to-video' && request.message?.command === 'savi-update-position') {
+        if (
+            request.sender === 'savi-extension-to-video' &&
+            ['savi-update-position', 'savi-open-saved'].includes(request.message?.command)
+        ) {
             if (sender.id !== browser.runtime.id || sender.tab || request.src !== binding._registeredVideoSrc) return;
-            updatePosition(binding, request.message.position, request.message.deadline)
-                .then(sendResponse)
-                .catch(() => sendResponse({ ok: false }));
+            const { command, point, position, deadline } = request.message;
+            const result =
+                command === 'savi-open-saved'
+                    ? openSaved(binding, point, deadline)
+                    : updatePosition(binding, position, deadline);
+            result.then(sendResponse).catch(() => sendResponse({ ok: false }));
             return true;
         }
         if (request.sender === 'savi-extension-to-video' && request.message?.command === 'savi-confirm-study') {
@@ -396,7 +403,9 @@ export function subscribeCommands(binding: VideoBinding) {
     };
 
     browser.runtime.onMessage.addListener(binding.listener);
-    binding.unsubscribeStatisticsSeek = binding.dictionary.onRequestStatisticsSeek((timestamp) => {
+    binding.unsubscribeStatisticsSeek = binding.dictionary.onRequestStatisticsSeek((timestamp, mediaId) => {
+        // The worker routes by tab. Every element in the receiving frame hears the request.
+        if (binding._registeredVideoSrc !== mediaId || !binding.uniqueVideoSource(mediaId)) return;
         binding.seek(timestamp / 1000);
     });
     binding.unsubscribeStatisticsSubtitleMine = binding.dictionary.onRequestStatisticsMineSentences(

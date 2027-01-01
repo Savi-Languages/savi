@@ -17,6 +17,7 @@ import AsbplayerHeartbeatHandler from '@/handlers/asbplayerv2/asbplayer-heartbea
 import RefreshSettingsHandler from '@/handlers/popup/refresh-settings-handler';
 import { CommandHandler } from '@/handlers/command-handler';
 import UpdatePositionHandler, { updateExpiryAlarm } from '@/handlers/update-position-handler';
+import OpenSavedHandler from '@/handlers/open-saved-handler';
 import TakeScreenshotHandler from '@/handlers/video/take-screenshot-handler';
 import AudioRecorderService from '@/services/audio-recorder-service';
 import AudioBase64Handler from '@/handlers/offscreen-document/audio-base-64-handler';
@@ -255,6 +256,7 @@ export default defineBackground(() => {
         new MobileOverlayForwarderHandler(),
         new StatisticsOverlayForwarderHandler(),
         updatePosition,
+        new OpenSavedHandler(tabRegistry),
         saviCommands,
     ];
 

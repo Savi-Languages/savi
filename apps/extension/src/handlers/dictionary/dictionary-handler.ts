@@ -203,13 +203,32 @@ export default class DictionaryHandler {
                     sender: 'asbplayer-extension-to-video',
                     message: command.message as DSM,
                 };
-                void this._relayToVideoElements((videoElement) => {
-                    if (!videoMessage.message.mediaId) return videoMessage; // Messages without mediaId should be sent to all video elements
-                    if (videoElement.src === videoMessage.message.mediaId) return videoMessage;
-                });
+                if (videoMessage.message.command === 'dictionary-request-statistics-seek') {
+                    void this._seekOneVideo(videoMessage.message);
+                } else {
+                    void this._relayToVideoElements((videoElement) => {
+                        if (!videoMessage.message.mediaId || videoElement.src === videoMessage.message.mediaId)
+                            return videoMessage;
+                    });
+                }
                 return false;
             }
         }
+    }
+
+    private async _seekOneVideo(message: DictionaryRequestStatisticsSeekMessage) {
+        if (!message.mediaId) return;
+        // A source URL can be open in multiple tabs. A source-only request
+        // cannot distinguish them, so never broadcast it to all copies.
+        const videos = await this.tabRegistry.activeVideoElements().catch(() => []);
+        const matches = videos.filter(
+            (v) => v.src === message.mediaId && v.subscribed && v.synced && v.loadedSubtitles
+        );
+        if (matches.length !== 1) return;
+        await this._relayToVideoElements((v) => {
+            if (v.tab.id !== matches[0].id || v.src !== message.mediaId) return;
+            return { sender: 'asbplayer-extension-to-video', src: v.src, message };
+        });
     }
 
     private async _relayToExtensionContexts(message: ExtensionToAsbPlayerCommand<Message>) {

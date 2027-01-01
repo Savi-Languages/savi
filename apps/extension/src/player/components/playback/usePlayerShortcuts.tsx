@@ -13,6 +13,7 @@ import { usePlaybackControls } from './usePlaybackControls';
 export function usePlayerShortcuts(
     {
         dictionaryProvider,
+        mediaId,
         settings,
         keyBinder,
         extension,
@@ -314,8 +315,9 @@ export function usePlayerShortcuts(
     }, [clock, rewindSubtitle?.start, mediaAdapter, seek]);
 
     useEffect(() => {
-        const unsubscribeSeek = dictionaryProvider.onRequestStatisticsSeek((timestamp) => {
-            void seek(timestamp, clock, true);
+        const unsubscribeSeek = dictionaryProvider.onRequestStatisticsSeek((timestamp, target) => {
+            // A synced element reports its actual time on seeked. Never move its clock before that.
+            if (!tab && mediaId === target) void seek(timestamp, clock, true);
         });
         const unsubscribeMine = dictionaryProvider.onRequestStatisticsMineSentences((_mediaId, indexes) => {
             const subtitleIndex = indexes[0];
@@ -340,7 +342,7 @@ export function usePlayerShortcuts(
             unsubscribeSeek();
             unsubscribeMine();
         };
-    }, [clock, dictionaryProvider, handleCopyFromSubtitlePlayer, seek, settings]);
+    }, [clock, dictionaryProvider, handleCopyFromSubtitlePlayer, mediaId, seek, settings, subtitlesRef, tab]);
 
     useEffect(() => {
         if (!webSocketClient) {

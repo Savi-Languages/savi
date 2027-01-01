@@ -80,7 +80,7 @@ export async function readStats<T>(
     if (!res.ok) throw new StatsAccessError(res.status);
     const data: T = await res.json();
     await guard();
-    return { lang, fromMs: start.fromMs, toMs: start.toMs, data };
+    return { owner: start.owner, lang, fromMs: start.fromMs, toMs: start.toMs, data };
 }
 
 export async function personalStats(...args: StatsArgs) {

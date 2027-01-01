@@ -221,7 +221,7 @@ export default function Statistics({
                 ...(sx ?? {}),
             }}
         >
-            <PersonalStats key={settings.saviCloudUrl} cloudUrl={settings.saviCloudUrl ?? ''} />
+            <PersonalStats key={settings.saviCloudUrl} cloudUrl={settings.saviCloudUrl ?? ''} mediaId={mediaId} />
             {!loadingSnapshots && !hasSnapshots && (
                 <Stack
                     spacing={2}

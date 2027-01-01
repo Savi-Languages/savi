@@ -75,7 +75,7 @@ export class ExtensionDictionaryStorage implements DictionaryStorage {
     private dictionaryStatisticsGenerationRequestListener?: (
         message: ExtensionDictionaryStatisticsCommand<DictionaryRequestStatisticsGenerationMessage>
     ) => void;
-    private dictionaryStatisticsSeekCallbacks: ((timestamp: number) => void)[];
+    private dictionaryStatisticsSeekCallbacks: ((timestamp: number, mediaId: string) => void)[];
     private dictionaryStatisticsSeekListener?: (
         message: ExtensionDictionaryStatisticsCommand<DictionaryRequestStatisticsSeekMessage>
     ) => void;
@@ -434,7 +434,7 @@ export class ExtensionDictionaryStorage implements DictionaryStorage {
         return browser.runtime.sendMessage(message);
     }
 
-    onRequestStatisticsSeek(callback: (timestamp: number) => void) {
+    onRequestStatisticsSeek(callback: (timestamp: number, mediaId: string) => void) {
         this.dictionaryStatisticsSeekCallbacks.push(callback);
         if (!this.dictionaryStatisticsSeekListener) {
             this.dictionaryStatisticsSeekListener = (
@@ -442,7 +442,9 @@ export class ExtensionDictionaryStorage implements DictionaryStorage {
             ) => {
                 if (!isExtensionDictionaryStatisticsSender(message.sender)) return;
                 if (message.message.command !== 'dictionary-request-statistics-seek') return;
-                this.dictionaryStatisticsSeekCallbacks.forEach((listener) => listener(message.message.timestamp));
+                const { timestamp, mediaId } = message.message;
+                if (!mediaId || !Number.isFinite(timestamp) || timestamp < 0) return;
+                this.dictionaryStatisticsSeekCallbacks.forEach((listener) => listener(timestamp, mediaId));
             };
             browser.runtime.onMessage.addListener(this.dictionaryStatisticsSeekListener);
         }

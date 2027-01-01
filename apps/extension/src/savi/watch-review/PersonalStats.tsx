@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { Button, Stack, Typography } from '@mui/material';
 import { personalStats } from './personal-stats';
+import SavedExamples from './SavedExamples';
 import { useStatsReport } from './useStatsReport';
 
-export default function PersonalStats({ cloudUrl }: { cloudUrl: string }) {
+export default function PersonalStats({ cloudUrl, mediaId }: { cloudUrl: string; mediaId?: string }) {
     const [open, toggle] = useState(false);
     const { report, status, refresh } = useStatsReport(cloudUrl, open, personalStats);
     return (
@@ -21,7 +22,12 @@ export default function PersonalStats({ cloudUrl }: { cloudUrl: string }) {
                                 min
                             </Typography>
                             <Typography>Known words · {report.known ?? 'Unavailable'}</Typography>
-                            <Typography>Saved · {report.saved}</Typography>
+                            <SavedExamples
+                                cloudUrl={cloudUrl}
+                                mediaId={mediaId}
+                                count={report.saved}
+                                lang={report.lang}
+                            />
                             <Typography>Episode cards due · {report.due}</Typography>
                             <Typography variant="caption">
                                 Synced activity. Excludes imported time and local clip history.

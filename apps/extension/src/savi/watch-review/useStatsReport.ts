@@ -10,6 +10,15 @@ async function tokenForReport() {
     return token && (await storedAccount())?.accessToken === token ? token : undefined;
 }
 
+export function reportArgs(cloudUrl: string, signal: AbortSignal): StatsArgs {
+    return [
+        resolveCloudBase(cloudUrl),
+        async () => ({ owner: (await storedAccount())?.userId }),
+        tokenForReport,
+        signal,
+    ];
+}
+
 export function useStatsReport<T>(cloudUrl: string, open: boolean, read: (...args: StatsArgs) => Promise<T>) {
     const [revision, retry] = useState(0);
     const [report, show] = useState<T>();
@@ -34,14 +43,7 @@ export function useStatsReport<T>(cloudUrl: string, open: boolean, read: (...arg
             }
             setStatus('Loading stats…');
             timer = setTimeout(load, Math.max(1, localStatsDay().toMs - Date.now()));
-            void read(
-                resolveCloudBase(cloudUrl),
-                async () => ({
-                    owner: (await storedAccount())?.userId,
-                }),
-                tokenForReport,
-                signal
-            )
+            void read(...reportArgs(cloudUrl, signal))
                 .then((data) => {
                     if (!signal.aborted) {
                         show(data);

@@ -61,7 +61,7 @@ export interface DictionaryStorage {
     requestStatisticsGeneration: (mediaId?: string) => Promise<void> | void;
     onRequestStatisticsGeneration: (callback: () => void) => () => void;
     requestStatisticsSeek: (mediaId: string, timestamp: number) => Promise<void> | void;
-    onRequestStatisticsSeek: (callback: (timestamp: number) => void) => () => void;
+    onRequestStatisticsSeek: (callback: (timestamp: number, mediaId: string) => void) => () => void;
     requestStatisticsMineSentences: (mediaId: string, indexes: number[]) => Promise<void> | void;
     onRequestStatisticsMineSentences: (callback: (mediaId: string, indexes: number[]) => void) => () => void;
     _removeCallback(callback: Function, callbacks: Function[]): void;
@@ -179,7 +179,7 @@ export class DictionaryProvider {
         return this._storage.requestStatisticsSeek(mediaId, timestamp);
     }
 
-    onRequestStatisticsSeek(callback: (timestamp: number) => void) {
+    onRequestStatisticsSeek(callback: (timestamp: number, mediaId: string) => void) {
         return this._storage.onRequestStatisticsSeek(callback);
     }
 

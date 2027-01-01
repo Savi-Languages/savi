@@ -33,6 +33,21 @@ it('refreshes the open panel when a delayed language save reaches the server', a
     };
     const base = 'http://localhost';
     const languages: string[] = [];
+    const line = {
+        id: 'known',
+        episodeId: 'youtube:qa',
+        episodeTitle: 'My river',
+        lang: 'JA-jp',
+        lineStartMs: 12340,
+        lineEndMs: 13200,
+        lineText: 'River bank',
+        createdAtMs: 42,
+        dismissed: true,
+        bookmarked: true,
+    };
+    let saved = true;
+    const sendMessage = jest.fn();
+    globals.browser.runtime = { sendMessage };
     const ok = (body: unknown) => ({ ok: true, json: async () => body });
     let accept!: () => void;
     let language = 'ja';
@@ -45,6 +60,23 @@ it('refreshes the open panel when a delayed language save reaches the server', a
             return ok({});
         }
         if (url === base + '/v2/settings') return ok({ settings: { targetLanguage: { value: language } } });
+        if (url === base + '/v2/watch-review?saved=true')
+            return ok({
+                items: [
+                    { ...line, bookmarked: saved },
+                    { ...line, id: 'removed', lineText: 'Removed', state: 'scheduled', bookmarked: false },
+                    { ...line, id: 'other', lineText: 'Other language', lang: 'es' },
+                    {
+                        ...line,
+                        id: 'legacy',
+                        lineText: 'Legacy item',
+                        state: 'scheduled',
+                        dismissed: false,
+                        bookmarked: undefined,
+                        textTiming: 'untimed',
+                    },
+                ],
+            });
         const query = new URL(url).searchParams;
         const lang = query.get('lang')!;
         languages.push(lang);
@@ -65,6 +97,17 @@ it('refreshes the open panel when a delayed language save reaches the server', a
         const toggle = host.querySelector('button')!;
         await act(async () => toggle.click());
         expect(host.textContent).toContain('Saved · 3');
+        const find = (text: string) => Array.from(host.querySelectorAll('button')).find((b) => b.textContent === text);
+        expect(find('Saved · 3')).toBeDefined();
+        await act(async () => find('Saved · 3')!.click());
+        expect(host.textContent).toContain('River bank');
+        expect(host.textContent).toContain('Legacy item');
+        expect(host.textContent).not.toMatch(/Removed|Other language/);
+        expect(host.querySelectorAll('button[aria-label^="Go to"]')).toHaveLength(1);
+        saved = false;
+        await act(async () => find('Go to 00:12')!.click());
+        expect(sendMessage).not.toHaveBeenCalled();
+        expect(host.textContent).not.toContain('River bank');
         let pending!: Promise<unknown>;
         await act(async () => {
             pending = putRoamingSetting(base, 'targetLanguage', 'es-419');
