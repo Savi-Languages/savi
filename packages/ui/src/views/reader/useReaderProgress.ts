@@ -150,7 +150,8 @@ export function useReaderProgress({
       return;
     onCloudPosition(next.sentence);
     lastAudioSave.current = next.audioMs;
-    controller.current?.restorePosition(next.audioMs);
+    if (!controller.current?.sessionOnly)
+      controller.current?.restorePosition(next.audioMs);
   }
   useEffect(() => {
     mounted.current = true;

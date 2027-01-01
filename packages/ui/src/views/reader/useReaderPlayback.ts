@@ -27,6 +27,7 @@ const blankPlayback: ReadingPlayback = {
 export function useReaderPlayback({
   doc,
   audioUrl,
+  videoStartMs,
   prefs,
   audio,
   controller,
@@ -38,6 +39,7 @@ export function useReaderPlayback({
 }: {
   doc: ReadingDocument;
   audioUrl: string;
+  videoStartMs?: number;
   prefs: Pick<ReadingPreferences, "rate" | "intensive">;
   audio: RefObject<HTMLAudioElement | null>;
   controller: RefObject<ReadingPlayer | null>;
@@ -56,7 +58,10 @@ export function useReaderPlayback({
   const [episodeEnded, setEpisodeEnded] = useState(false);
   useEffect(() => {
     const element = audio.current;
-    if (!element || !audioUrl) return;
+    if (!element || !audioUrl) {
+      setPlayback(blankPlayback);
+      return;
+    }
     setPlaybackMediaInfo(element, {
       title: doc.title,
       artist: doc.author || "Soak Reading",
@@ -79,11 +84,12 @@ export function useReaderPlayback({
         setEpisodeEnded(true);
       },
       dialogue,
+      videoStartMs !== undefined,
     );
     controller.current = player;
     player.setRate(prefs.rate);
     player.setIntensive(prefs.intensive);
-    player.resumeAt(progress.current.audioMs, () => {});
+    player.resumeAt(videoStartMs ?? progress.current.audioMs, () => {});
     let rendered = player.snapshot();
     const unsub = player.subscribe(() => {
       const state = player.snapshot();
@@ -108,6 +114,7 @@ export function useReaderPlayback({
         setPlayback(state);
       }
       if (
+        !player.sessionOnly &&
         player.positionRestored &&
         (Math.abs(state.timeMs - lastAudioSave.current) >= 3000 ||
           (!state.playing && state.timeMs !== lastAudioSave.current))
@@ -157,6 +164,13 @@ export function useReaderPlayback({
       controller.current = null;
       if ("mediaSession" in navigator) {
         navigator.mediaSession.metadata = null;
+        if (player.sessionOnly) {
+          try {
+            navigator.mediaSession.setPositionState();
+          } catch {
+            // Not every WebView implements the position API.
+          }
+        }
         for (const action of [
           "play",
           "pause",
@@ -172,7 +186,7 @@ export function useReaderPlayback({
         }
       }
     };
-  }, [audioUrl, doc, dialogue]);
+  }, [audioUrl, doc, dialogue, videoStartMs]);
   useEffect(() => {
     controller.current?.setRate(prefs.rate);
   }, [prefs.rate]);

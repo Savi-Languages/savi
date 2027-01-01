@@ -1,0 +1,42 @@
+.reading-local-video {
+  flex: none;
+  position: relative;
+  background: #090e16;
+}
+.reading-local-video video {
+  display: block;
+  width: 100%;
+  height: min(31dvh, 55vw, 330px);
+  object-fit: contain;
+}
+.reading-local-video button {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  padding: 8px 14px;
+  min-height: 44px;
+  max-width: 55%;
+  border-radius: 12px;
+  background: rgb(9 14 22 / 85%);
+  color: var(--coast-on-accent);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.reading-audio-missing:has(.reading-video-picker) {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.reading-audio-missing:has(.reading-video-picker) > span {
+  text-align: center;
+  flex-basis: 100%;
+}
+.reading-audio-missing:has(.reading-video-picker) .reading-file-button {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+@media (max-height: 480px) {
+  .reading-local-video video {
+    height: min(25dvh, 110px);
+  }
+}

@@ -24,6 +24,7 @@ import {
 import { RetryWordDetails } from "./RetryWordDetails";
 import { formatReaderTime as time, linkedPassage } from "./readerActions";
 import { useReaderAudio } from "./useReaderAudio";
+import { useLocalVideo } from "./useLocalVideo";
 import { useReaderEvidence } from "./useReaderEvidence";
 import { useReaderExports } from "./useReaderExports";
 import { useReaderPlayback } from "./useReaderPlayback";
@@ -122,7 +123,18 @@ export function ReaderSession({
     setError,
     setNotice,
   });
-  const { url: audioUrl, status: audioStatus } = audioSource;
+  const { status: audioStatus } = audioSource;
+  const video = useLocalVideo(
+    doc,
+    repository.scope,
+    !dock?.hidden &&
+      !audioSource.url &&
+      !audioSource.downloaded &&
+      !record.progress.audioFileId &&
+      audioStatus !== null,
+    setNotice,
+  );
+  const audioUrl = video.clip?.url ?? audioSource.url;
   const {
     playback,
     playAction,
@@ -135,8 +147,9 @@ export function ReaderSession({
   } = useReaderPlayback({
     doc,
     audioUrl,
+    videoStartMs: video.clip?.startMs,
     prefs,
-    audio,
+    audio: video.clip ? video.element : audio,
     controller,
     progress,
     lastAudioSave,
@@ -271,14 +284,18 @@ export function ReaderSession({
       backLabel={backLabel}
       onBack={() =>
         void run(async () => {
+          if (video.clip) controller.current?.pause();
           await flush();
           if (
-            audioUrl &&
+            audioSource.url &&
             dock &&
             (playback.playing || listen || playback.timeMs > 0)
           )
             dock.minimize();
-          else onBack();
+          else {
+            if (video.clip) video.close();
+            onBack();
+          }
         })
       }
       settingsLabel="Book options"
@@ -355,6 +372,7 @@ export function ReaderSession({
           <RetryWordDetails retry={retry} />
         </div>
       )}
+      {video.view}
       <ReaderContent
         doc={doc}
         record={record}
@@ -382,6 +400,10 @@ export function ReaderSession({
         doc={doc}
         record={record}
         audio={audio}
+        video={!!video.clip}
+        chooseVideo={
+          video.choose ? (file) => video.choose?.(file, location) : undefined
+        }
         controller={controller}
         audioSource={audioSource}
         listen={listen}
@@ -487,7 +509,11 @@ export function ReaderSession({
           choose={(index, resume) => {
             const timed = doc.sentences[index]?.startMs !== undefined;
             if (listen && (resume || !timed)) setListen(false);
-            jump(index, !resume && (listen || followingAudio) && timed);
+            if (video.clip && !resume) {
+              controller.current?.pause();
+              viewport.setFollow(true);
+              jump(index, timed);
+            } else jump(index, !resume && (listen || followingAudio) && timed);
             setContents(false);
           }}
         />

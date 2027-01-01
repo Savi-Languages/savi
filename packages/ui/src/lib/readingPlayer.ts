@@ -63,6 +63,7 @@ export class ReadingPlayer {
     initialMs = 0,
     private onEpisodeEnded?: () => void,
     dialogue?: readonly number[],
+    readonly sessionOnly = false,
   ) {
     this.catalogDurationMs = sentences.reduce(
       (duration, sentence) => Math.max(duration, sentence.endMs ?? 0),
@@ -175,6 +176,8 @@ export class ReadingPlayer {
     return this.mediaPosition.restored;
   }
   get checkpointPositionMs() {
+    // A temporary video must never replace the synced audiobook position.
+    if (this.sessionOnly) return undefined;
     return this.mediaPosition.checkpointPosition(this.state.timeMs);
   }
   resumeAt(ms: number, ready: () => void) {

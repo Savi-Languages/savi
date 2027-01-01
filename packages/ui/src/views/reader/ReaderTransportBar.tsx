@@ -24,6 +24,8 @@ export function ReaderTransportBar({
   doc,
   record,
   audio,
+  video,
+  chooseVideo,
   controller,
   audioSource,
   listen,
@@ -43,6 +45,8 @@ export function ReaderTransportBar({
   doc: ReadingDocument;
   record: ReadingRecord;
   audio: RefObject<HTMLAudioElement | null>;
+  video: boolean;
+  chooseVideo?: (file: File | undefined) => void;
   controller: RefObject<ReadingPlayer | null>;
   audioSource: ReaderAudio;
   listen: boolean;
@@ -60,12 +64,12 @@ export function ReaderTransportBar({
   run: ReaderRun;
 }) {
   const {
-    url: audioUrl,
     status: audioStatus,
     replace,
     syncEnabled,
     restoreAudio,
   } = audioSource;
+  const hasMedia = video || !!audioSource.url;
   const [scrubMs, setScrubMs] = useState<number | null>(null);
   const scrub = useRef<{ pointerId: number; ms?: number } | null>(null);
   function seekTimeline(ms: number) {
@@ -104,7 +108,7 @@ export function ReaderTransportBar({
       className="reading-audio-bar"
       data-waiting={playback.waiting || undefined}
     >
-      {!follow && currentPassage >= 0 && audioUrl && (
+      {!follow && currentPassage >= 0 && hasMedia && (
         <button
           className="reading-follow"
           onClick={(event) => {
@@ -118,7 +122,7 @@ export function ReaderTransportBar({
           Follow audio
         </button>
       )}
-      {audioUrl && playback.waiting && (
+      {hasMedia && playback.waiting && (
         <div
           className="reading-sentence-study"
           role="group"
@@ -138,18 +142,37 @@ export function ReaderTransportBar({
           )}
         </div>
       )}
-      <PlaybackElement
-        ref={audio}
-        src={audioUrl || undefined}
-        preload="metadata"
-      />
-      {!audioUrl ? (
+      {!video && (
+        <PlaybackElement
+          ref={audio}
+          src={audioSource.url || undefined}
+          preload="metadata"
+        />
+      )}
+      {!hasMedia ? (
         <div className="reading-audio-missing">
           <span role="status">
-            {audioStatus ?? <LoadingLabel>Loading audio…</LoadingLabel>}
+            <span>
+              {audioStatus ?? <LoadingLabel>Loading audio…</LoadingLabel>}
+            </span>
+            {chooseVideo && " Video stays on this device for this session."}
           </span>
           {!doc.source && audioStatus !== null && (
             <ReaderAudioFilePicker label="Choose audio" replace={replace} />
+          )}
+          {chooseVideo && (
+            <label className="reading-file-button reading-video-picker">
+              Choose video
+              <input
+                type="file"
+                accept="video/mp4,video/webm,.mp4,.webm"
+                aria-description="Only for this session. The video stays local."
+                onChange={(event) => {
+                  chooseVideo(event.currentTarget.files?.[0]);
+                  event.currentTarget.value = "";
+                }}
+              />
+            </label>
           )}
           {!doc.source &&
             record.progress.audioFileId &&
@@ -183,7 +206,7 @@ export function ReaderTransportBar({
               )
             }
             range={{
-              "aria-label": "Audio position",
+              "aria-label": video ? "Video position" : "Audio position",
               "aria-valuetext":
                 playback.durationMs > 0
                   ? time(scrubMs ?? playback.timeMs)
