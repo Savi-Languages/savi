@@ -48,9 +48,13 @@ export class SentencePreview {
     }
   }
 
-  private checkProgress(timeMs: number) {
+  private checkProgress(timeMs: number, clockTick = false) {
     // play() may resolve while the decoder is still stalled at the seek.
     // Sample before finish() writes the stop position into the audio clock.
+    // A browser timeupdate can arrive one frame interval past the cue.
+    // Allow up to one 4 Hz sample on a live clock, never a native snapshot
+    // or the initial play resolution. Only the in-cue portion can count.
+    const lateMs = clockTick && !this.audio.setPlaybackBoundary ? 250 : 0;
     if (
       this.progress &&
       this.awaitingStartMs === null &&
@@ -58,8 +62,8 @@ export class SentencePreview {
       !this.audio.paused &&
       !this.audio.ended &&
       !this.audio.seeking &&
-      timeMs > this.progress.startMs + 10 &&
-      timeMs <= this.stopAtMs
+      Math.min(timeMs, this.stopAtMs) > this.progress.startMs + 10 &&
+      timeMs <= this.stopAtMs + lateMs
     ) {
       const { notify } = this.progress;
       this.progress = undefined;
@@ -79,7 +83,7 @@ export class SentencePreview {
     ) {
       this.awaitingStartMs = null;
     }
-    this.checkProgress(timeMs);
+    this.checkProgress(timeMs, true);
     if (
       this.stopAtMs !== null &&
       this.awaitingStartMs === null &&

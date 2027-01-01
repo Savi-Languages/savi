@@ -23,6 +23,33 @@ class AudioStub extends EventTarget {
 }
 
 describe("sentence preview", () => {
+  it.each([
+    [1.001, true, false, false, 1],
+    [1.05, false, false, false, 1],
+    [1.05, true, true, false, 0],
+    [1.05, true, false, true, 0],
+    [1.8, true, false, false, 0],
+  ] as const)(
+    "late sample %s (event %s, seeking %s, native %s)",
+    async (time, observed, seeking, native, count) => {
+      const audio = new AudioStub();
+      if (!native) Reflect.set(audio, "setPlaybackBoundary", undefined);
+      const preview = new SentencePreview(audio as unknown as HTMLAudioElement);
+      const heard = vi.fn();
+      await preview.play(0, 1000, heard);
+      // First clock sample arrives after a busy frame crossed the stop.
+      audio.currentTime = time;
+      audio.seeking = seeking;
+      preview.tick(observed);
+      preview.tick(true);
+      expect(heard).toHaveBeenCalledTimes(count);
+      if (!native) {
+        expect(audio.currentTime).toBe(1);
+        expect(audio.paused).toBe(true);
+      }
+    },
+  );
+
   it.each([false, true])(
     "requires more than seek jitter for recall (native %s)",
     async (native) => {
