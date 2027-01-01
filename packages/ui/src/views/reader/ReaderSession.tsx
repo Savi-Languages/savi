@@ -22,7 +22,7 @@ import {
   type ReaderPlaybackPanel,
 } from "./ReaderTransportBar";
 import { RetryWordDetails } from "./RetryWordDetails";
-import { formatReaderTime as time } from "./readerActions";
+import { formatReaderTime as time, linkedPassage } from "./readerActions";
 import { useReaderAudio } from "./useReaderAudio";
 import { useReaderEvidence } from "./useReaderEvidence";
 import { useReaderExports } from "./useReaderExports";
@@ -219,6 +219,16 @@ export function ReaderSession({
       playback.waiting,
   );
   const openedEncounter = useRef<typeof encounter>(undefined);
+  const [linked, showLink] = useState<ReadingEncounter>();
+  // Only the reading highlight changes. Leave progress and audio alone.
+  const highlight = linkedPassage(
+    linked === encounter ? linked : undefined,
+    doc.sentences[location],
+    { location, listen, playing: playback.playing, waiting: playback.waiting },
+  );
+  useEffect(() => {
+    if (linked && highlight === undefined) showLink(undefined);
+  }, [linked, highlight]);
   useEffect(() => {
     if (!encounter || openedEncounter.current === encounter) return;
     const { index, text, listen: requested } = encounter;
@@ -236,6 +246,7 @@ export function ReaderSession({
     openedEncounter.current = encounter;
     const timed = requested && !!audioUrl && sentence.startMs !== undefined;
     jump(index, timed, false);
+    showLink(timed ? undefined : encounter);
     setListen(timed);
     if (requested && !timed)
       setNotice("Audio unavailable. Showing the saved line.");
@@ -352,7 +363,7 @@ export function ReaderSession({
         hasAudio={!!audioUrl}
         resolvingAudio={audioStatus === null}
         playAction={playAction}
-        currentPassage={currentPassage}
+        currentPassage={highlight ?? currentPassage}
         playing={playback.playing}
         speaking={speaking}
         waiting={playback.waiting}

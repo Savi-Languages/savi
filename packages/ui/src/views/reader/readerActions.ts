@@ -1,4 +1,32 @@
-import type { ReadingProgress } from "../../lib/reading";
+import type { ReadingEncounter } from "../../lib/navigation";
+import {
+  samePassageTiming,
+  type ReadingProgress,
+  type ReadingSentence,
+} from "../../lib/reading";
+
+export function linkedPassage(
+  link: ReadingEncounter | undefined,
+  sentence: ReadingSentence | undefined,
+  view: {
+    location: number;
+    listen: boolean;
+    playing: boolean;
+    waiting: boolean;
+  },
+) {
+  if (
+    link &&
+    sentence &&
+    !view.listen &&
+    !view.playing &&
+    !view.waiting &&
+    link.index === view.location &&
+    link.text === sentence.text &&
+    (!link.timing || samePassageTiming(link.timing, sentence))
+  )
+    return link.index;
+}
 
 export type ChangeProgress = (
   patch: Partial<ReadingProgress>,
