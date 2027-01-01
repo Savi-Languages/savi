@@ -25,10 +25,15 @@ vi.mock("../lib/showLibrary", () => ({
     error: null,
   }),
 }));
-vi.mock("../lib/instances", () => ({
-  api: { engagementStats: mocks.engagement },
-  daemonApi: { hasBaseUrl: false, getEpisodes: mocks.daemon },
-}));
+vi.mock("../lib/instances", async () => {
+  const { OfflineQueue, MemoryQueueStore } =
+    await import("../lib/offlineQueue");
+  return {
+    api: { engagementStats: mocks.engagement },
+    daemonApi: { hasBaseUrl: false, getEpisodes: mocks.daemon },
+    queue: new OfflineQueue(new MemoryQueueStore()),
+  };
+});
 vi.mock("recharts", () => ({
   ResponsiveContainer: () => null,
   Bar: () => null,
