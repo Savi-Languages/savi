@@ -60,15 +60,22 @@ export abstract class StudyClient extends ApiSession {
   /** One page of the browsable word list. Search/sort/filter and paging are
    *  all server-side — the alternative is shipping the whole vocabulary on
    *  every visit, and a client holding 20 of 5,000 rows can't order them. */
-  wordsList(lang: string, opts: WordListQuery = {}): Promise<WordListResponse> {
+  wordsList(
+    lang: string,
+    opts: WordListQuery = {},
+    fresh = false,
+  ): Promise<WordListResponse> {
     const q = new URLSearchParams();
     if (opts.q) q.set("q", opts.q);
     if (opts.bucket) q.set("bucket", opts.bucket);
     if (opts.sort) q.set("sort", opts.sort);
     q.set("limit", String(opts.limit ?? 20));
     q.set("offset", String(opts.offset ?? 0));
-    return this.getJson<WordListResponse>(
+    return this.request<WordListResponse>(
+      "GET",
       `/v2/words/${encodeURIComponent(lang)}/list?${q.toString()}`,
+      undefined,
+      { fresh },
     );
   }
 
@@ -279,9 +286,13 @@ export abstract class StudyClient extends ApiSession {
   /** Known-inclusive per-lemma bucket map — gloss a word iff its lemma is not
    *  `known` here (SV-13). `wordsReport` omits Known, so it can't answer this.
    */
-  wordsBuckets(lang: string): Promise<WordsBuckets> {
-    return this.getJson<WordsBuckets>(
-      `/v2/words/${encodeURIComponent(lang)}/buckets`,
+  wordsBuckets(lang: string, review = false): Promise<WordsBuckets> {
+    return this.request<WordsBuckets>(
+      "GET",
+      `/v2/words/${encodeURIComponent(lang)}/buckets` +
+        (review ? "?review=true" : ""),
+      undefined,
+      { fresh: review },
     );
   }
 

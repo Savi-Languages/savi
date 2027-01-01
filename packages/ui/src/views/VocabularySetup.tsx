@@ -6,13 +6,15 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 import { guardAccount, optionalAccountSubject } from "../lib/accountSubject";
 import { api } from "../lib/instances";
+import { useStudyAccountRevision } from "../lib/studyAccountRevision";
 import { withRequestTimeout } from "../lib/requestTimeout";
 import {
   acceptsCollection,
   checkCandidates,
-  importVocabulary,
-  knownForImport,
+  previewVocabulary,
+  needsSignIn,
   saveKnown,
+  vocabularyFileTypes,
   VocabularyFileError,
 } from "../lib/vocabularySetup";
 import { Glyph } from "../coast/studio/Glyph";
@@ -20,6 +22,10 @@ import ReadingDialog from "./ReadingDialog";
 import "./vocabularySetup.css";
 import LoadingLabel from "./LoadingLabel";
 import JapanesePlacement from "./JapanesePlacement";
+import {
+  VocabularyImportSummary,
+  type ImportPreview,
+} from "./VocabularyImportSummary";
 
 const link = "min-h-11 px-2 text-sm font-medium text-accent";
 const initial = [
@@ -36,16 +42,23 @@ const initial = [
 ];
 const pageSize = 30;
 
+function newAttempt(fromFile = false) {
+  return {
+    ids: new Map<string, string>(),
+    confirmed: 0,
+    recovered: 0,
+    skipped: 0,
+    fromFile,
+  };
+}
+
 export default function VocabularySetup({ welcome = false }) {
-  const scope = JSON.stringify([
-    api.baseUrl,
-    optionalAccountSubject(api.token),
-  ]);
+  const scope = useStudyAccountRevision();
   return <ScopedSetup key={scope} welcome={welcome} />;
 }
 function ScopedSetup({ welcome = false }) {
   const owner = optionalAccountSubject(api.token);
-  const eventIds = useRef(new Map<string, string>());
+  const attempt = useRef(newAttempt());
   const [checkOwner] = useState(() => guardAccount(api));
   const key = JSON.stringify(["vocab-setup", api.baseUrl, owner]);
   const [closed, setClosed] = useState(() => {
@@ -74,7 +87,7 @@ function ScopedSetup({ welcome = false }) {
     () => list.filter((word) => selected.has(word)),
     [list, selected],
   );
-  const [summary, setSummary] = useState("");
+  const [summary, setSummary] = useState<ImportPreview>();
   const [failedFile, retryFile] = useState<File>();
   const task = useRef<AbortController | null>(null);
   useEffect(() => () => task.current?.abort(), [key]);
@@ -100,19 +113,20 @@ function ScopedSetup({ welcome = false }) {
   }
   function cancel() {
     task.current?.abort();
+    attempt.current = newAttempt();
     setBusy("");
     setOpen(false);
     setNote("");
-    setSummary("");
+    setSummary(undefined);
     setText("");
     setPaste(false);
     retryFile(undefined);
     show([]);
   }
   async function prepare(file?: File) {
-    setSummary("");
+    attempt.current = newAttempt(!!file);
+    setSummary(undefined);
     retryFile(undefined);
-    eventIds.current.clear();
     task.current?.abort();
     const check = guardAccount(api);
     const { signal } = (task.current = new AbortController());
@@ -120,40 +134,19 @@ function ScopedSetup({ welcome = false }) {
     setNote("");
     show([]);
     try {
+      checkOwner();
       if (file) {
-        const result = await importVocabulary(file, signal);
+        const result = await previewVocabulary(file, signal);
         check();
         signal.throwIfAborted();
-        function describe(fresh: number) {
-          setSummary(
-            [
-              "New targets · " + fresh,
-              "Already known · " + (result.mature.length - fresh),
-              "Duplicate targets · " + result.duplicates,
-              "Unsupported or ineligible " +
-                result.unit +
-                " · " +
-                result.excluded,
-            ].join("\n"),
-          );
-        }
-        if (!result.mature.length) {
-          describe(0);
-          setNote("No matching Japanese targets. Try one word per line.");
-          return;
-        }
-        const known = await knownForImport(signal);
-        check();
-        signal.throwIfAborted();
-        const pending = (word: string) => !known.has(word);
-        const mature = result.mature.filter(pending);
-        const durable = result.strong.filter(pending);
-        describe(mature.length);
-        show(mature, true, durable);
+        setSummary(result);
+        show(result.mature, true, result.strong);
         setNote(
-          mature.length
+          result.mature.length
             ? "Uncheck any words you’re still learning."
-            : "All matching words are already known.",
+            : result.known || result.inProgress
+              ? "All matching words are already in your account."
+              : "No matching Japanese targets. Try one word per line.",
         );
       } else {
         const { words } = await withRequestTimeout(() =>
@@ -171,7 +164,9 @@ function ScopedSetup({ welcome = false }) {
       }
     } catch (error) {
       if (signal.aborted) return;
-      if (error instanceof VocabularyFileError) {
+      if (needsSignIn(error)) {
+        setNote("Sign in to the same account to continue.");
+      } else if (error instanceof VocabularyFileError) {
         setNote(error.message);
         setPaste(true);
       } else {
@@ -185,9 +180,10 @@ function ScopedSetup({ welcome = false }) {
   async function submit() {
     const { signal } = (task.current = new AbortController());
     const pending = new Set(checked);
-    let count = 0;
+    const progress = attempt.current;
+    const total = progress.confirmed + checked.length;
     setNote("");
-    setBusy("Saving known words");
+    setBusy("Checking words");
     try {
       checkOwner();
       await saveKnown(
@@ -195,26 +191,47 @@ function ScopedSetup({ welcome = false }) {
         signal,
         (word) => {
           pending.delete(word);
-          setBusy("Saved " + ++count + " of " + checked.length);
+          progress.confirmed++;
+          setBusy("Saved " + progress.confirmed + " of " + total);
         },
-        eventIds.current,
+        progress.ids,
+        progress.fromFile
+          ? (word, recovered) => {
+              pending.delete(word);
+              if (recovered) {
+                progress.confirmed++;
+                progress.recovered++;
+              } else progress.skipped++;
+            }
+          : undefined,
       );
       checkOwner();
       signal.throwIfAborted();
-      setSummary("");
-      setNote(count + " marked known. Your other words haven’t changed.");
+      setSummary(undefined);
+      const message = progress.recovered
+        ? progress.confirmed + " confirmed known on your account."
+        : progress.confirmed + " marked known.";
+      setNote(
+        message +
+          (progress.skipped
+            ? " " + progress.skipped + " skipped to preserve your progress."
+            : " Your other words haven’t changed."),
+      );
+      progress.ids.clear();
+      setText("");
       show([]);
-    } catch {
-      if (!signal.aborted) {
-        show([...pending], true);
-        setSummary("");
-        setNote(
-          count +
-            " confirmed. Retry the remaining " +
-            pending.size +
-            (pending.size === 1 ? " word." : " words."),
-        );
-      }
+    } catch (error) {
+      if (signal.aborted) return;
+      show([...pending], true);
+      setSummary(undefined);
+      setNote(
+        needsSignIn(error)
+          ? "Sign in to the same account to continue."
+          : progress.confirmed +
+              " confirmed. Retry the remaining " +
+              pending.size +
+              (pending.size === 1 ? " word." : " words."),
+      );
     } finally {
       if (!signal.aborted) setBusy("");
     }
@@ -256,7 +273,7 @@ function ScopedSetup({ welcome = false }) {
                 type="file"
                 aria-label="Choose Anki file"
                 className="sr-only"
-                accept={acceptsCollection() ? ".colpkg,.txt" : ".txt"}
+                accept={vocabularyFileTypes()}
                 onChange={(e) => {
                   const file = e.target.files?.[0];
                   e.target.value = "";
@@ -280,7 +297,8 @@ function ScopedSetup({ welcome = false }) {
               What comes in
               <small>
                 {acceptsCollection()
-                  ? "Japanese targets with intervals of 21+ days."
+                  ? "Japanese targets on reviewed cards at 21+ days, or a " +
+                    "word list. Choose a full .colpkg or collection.apkg."
                   : "A text file with one Japanese word per line."}
               </small>
             </span>
@@ -290,7 +308,8 @@ function ScopedSetup({ welcome = false }) {
             <span>
               What stays private
               <small>
-                Soak reads the file on this device. No Anki password is needed.
+                Soak reads the file on this device and checks your account for
+                existing words. The file stays on this device.
               </small>
             </span>
           </div>
@@ -299,8 +318,9 @@ function ScopedSetup({ welcome = false }) {
             <span>
               Existing words
               <small>
-                Soak skips known words. Review the rest before you mark them
-                known.
+                Soak skips words in your account. Only the words you confirm are
+                sent to your account and saved as known. No notes, media or
+                schedules are uploaded by this import.
               </small>
             </span>
           </div>
@@ -320,7 +340,8 @@ function ScopedSetup({ welcome = false }) {
                 <span>
                   Refresh study history
                   <small>
-                    Read from your configured device or AnkiConnect.
+                    Separate sync from your device or AnkiConnect. Saves study
+                    evidence to your account.
                   </small>
                 </span>
               </button>
@@ -398,7 +419,8 @@ function ScopedSetup({ welcome = false }) {
                       value={text}
                       onChange={(e) => {
                         setText(e.target.value);
-                        setSummary("");
+                        setSummary(undefined);
+                        attempt.current = newAttempt();
                         retryFile(undefined);
                         show([]);
                         setNote("");
@@ -428,7 +450,7 @@ function ScopedSetup({ welcome = false }) {
                       aria-label="Import words"
                       type="file"
                       className="sr-only"
-                      accept={acceptsCollection() ? ".txt,.colpkg" : ".txt"}
+                      accept={vocabularyFileTypes()}
                       onChange={(e) => {
                         const file = e.target.files?.[0];
                         e.target.value = "";
@@ -470,15 +492,7 @@ function ScopedSetup({ welcome = false }) {
                 </div>
               )}
               {summary && (
-                <section aria-label="Import preview">
-                  {summary.split("\n").map((row) => (
-                    <p key={row}>{row}</p>
-                  ))}
-                  <small>
-                    Only checked words will be marked known. Your file and card
-                    schedules stay unchanged.
-                  </small>
-                </section>
+                <VocabularyImportSummary preview={summary} cancel={cancel} />
               )}
               {failedFile && (
                 <button

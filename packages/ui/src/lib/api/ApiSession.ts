@@ -233,6 +233,7 @@ export abstract class ApiSession {
       keepalive?: boolean;
       accountBearer?: string;
       signal?: AbortSignal;
+      fresh?: boolean;
     } = {},
   ): Promise<T> {
     const url = this.baseUrl + path;
@@ -246,6 +247,7 @@ export abstract class ApiSession {
         // Only set when asked: lets a write made from pagehide/freeze outlive
         // the page. Left off otherwise so no other request changes behaviour.
         ...(opts.keepalive ? { keepalive: true } : {}),
+        ...(opts.fresh ? { cache: "no-store" as const } : {}),
       });
     } catch {
       // fetch only rejects on a network-level failure — a 4xx/5xx still
@@ -302,6 +304,8 @@ export abstract class ApiSession {
         Number.isFinite(retryAfterMs) ? retryAfterMs : undefined,
       );
     }
+    if (opts.fresh && res.headers?.get("x-savi-offline") === "1")
+      throw new ApiError(0, "Reconnect to check your account.", url);
     const value = (await res.json()) as T;
     if (
       (path === "/v2/settings" || path.startsWith("/v2/stats/engagement?")) &&

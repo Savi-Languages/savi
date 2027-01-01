@@ -1,4 +1,5 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
+import { readFileSync } from "node:fs";
 
 test("keyboard selection survives paging in both themes", async ({
   page,
@@ -119,10 +120,10 @@ test("recording suggestions use one episode with its own audio timing", async ({
   }
 });
 
-test("Settings previews and cancels repeat imports without saving", async ({
-  page,
-}, info) => {
-  await page.goto("/qa/reading.html?shows&library&vocabulary");
+async function openStudySettings(page: Page, mobile = false) {
+  await page.goto(
+    "/qa/reading.html?shows&library&vocabulary" + (mobile ? "&mobileAnki" : ""),
+  );
   const more = page
     .getByRole("navigation", { name: "Main" })
     .getByRole("button", { name: /More/ });
@@ -136,6 +137,20 @@ test("Settings previews and cancels repeat imports without saving", async ({
     .first()
     .click();
   await page.getByRole("button", { name: "Study and vocabulary" }).click();
+}
+
+const knownActions = (page: Page) =>
+  page.evaluate(() => {
+    const batches = JSON.parse(sessionStorage.getItem("qa.events") ?? "[]");
+    return batches
+      .flatMap((batch: { actions?: unknown[] }) => batch.actions ?? [])
+      .filter((action: { kind: string }) => action.kind === "marked_known");
+  });
+
+test("Settings previews and cancels repeat imports without saving", async ({
+  page,
+}, info) => {
+  await openStudySettings(page);
   const file = {
     name: "local.txt",
     mimeType: "text/plain",
@@ -149,6 +164,13 @@ test("Settings previews and cancels repeat imports without saving", async ({
     await expect(region).toContainText("Already known · 1");
     await expect(region).toContainText("Duplicate targets · 1");
     await expect(region).toContainText("Unsupported or ineligible lines · 1");
+    await region.getByText(/Review each entry/).press("Enter");
+    const rows = region.getByRole("listitem");
+    await expect(rows).toHaveCount(5);
+    await expect(rows.nth(0)).toContainText("Already known");
+    await expect(rows.nth(2)).toContainText("Duplicate");
+    await expect(rows.nth(4)).toContainText("No Japanese target");
+    await expect(region).not.toContainText("test.mp3");
     await region.scrollIntoViewIfNeeded();
     if (attempt === 1)
       await page.screenshot({
@@ -157,5 +179,83 @@ test("Settings previews and cancels repeat imports without saving", async ({
       });
     await page.keyboard.press("Escape");
     await expect(region).toHaveCount(0);
+    expect(await knownActions(page)).toEqual([]);
   }
+});
+
+test("Settings checks both mobile exports and recovers a lost reply", async ({
+  page,
+}, info) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await openStudySettings(page, true);
+  const open = page.getByRole("button", { name: /Import from Anki/ });
+  const region = page.getByRole("region", { name: "Import preview" });
+  const save = page.getByRole("button", { name: /known on my account/ });
+  const choose = async (format: "modern" | "legacy") => {
+    const file = new URL(
+      "../../../mobile/qa/fixtures/anki-" + format + ".colpkg",
+      import.meta.url,
+    );
+    const buffer = readFileSync(file);
+    await open.click();
+    const dialog = page.getByRole("dialog", { name: "Import from Anki" });
+    await expect(dialog).toContainText("checks your account");
+    const picker = dialog.getByLabel("Choose Anki file");
+    await expect(picker).toHaveAttribute("accept", /\.apkg/);
+    await picker.setInputFiles({
+      name: format === "modern" ? "local.colpkg" : "collection.apkg",
+      mimeType: "application/octet-stream",
+      buffer,
+    });
+    await expect(region).toBeVisible({ timeout: 20000 });
+    expect(readFileSync(file).equals(buffer)).toBe(true);
+  };
+  await choose("modern");
+  await expect(region).toContainText("New targets · 1");
+  await region.getByText(/Review each entry/).click();
+  const row = region.getByRole("listitem");
+  await expect(row).toContainText("雨");
+  await expect(row).toContainText("New · 21 days");
+  await expect(region).not.toContainText("Original Savi QA evidence");
+  for (const theme of ["light", "dark"]) {
+    await page.evaluate((value) => {
+      document.documentElement.dataset.coast = value;
+    }, theme);
+    await row.scrollIntoViewIfNeeded();
+    expect(
+      await region.evaluate((el) => el.scrollWidth - el.clientWidth),
+    ).toBeLessThanOrEqual(1);
+    await page.screenshot({
+      path: info.outputPath("anki-" + theme + ".png"),
+      animations: "disabled",
+    });
+  }
+  await region.getByRole("button", { name: "Cancel import" }).click();
+  expect(await knownActions(page)).toEqual([]);
+  await choose("legacy");
+  await expect(save).toHaveText("Mark 1 known on my account");
+  await page.evaluate(() => {
+    sessionStorage.setItem("qa.loseImportReply", "1");
+  });
+  await save.click();
+  await expect(page.getByText(/Retry the remaining 1 word/)).toBeVisible();
+  await save.click();
+  await expect(page.getByText(/1 confirmed known/)).toBeVisible();
+  const sent = await knownActions(page);
+  expect(sent).toEqual([
+    {
+      kind: "marked_known",
+      lang: "ja",
+      lemma: "雨",
+      id: expect.any(String),
+      occurredAtMs: expect.any(Number),
+      createdAtMs: expect.any(Number),
+    },
+  ]);
+  await page.getByRole("button", { name: "Close Starting vocabulary" }).click();
+  await choose("modern");
+  await expect(region).toContainText("Already known · 1");
+  await expect(region).toContainText("New targets · 0");
+  await expect(save).toHaveCount(0);
+  expect(await knownActions(page)).toEqual(sent);
 });

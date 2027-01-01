@@ -406,6 +406,13 @@ void repository
     }
   })
   .then(async () => {
+    if (fixtureOptions.has("mobileAnki")) {
+      const { configureVocabularyImport } =
+        await import("@ui/lib/vocabularySetup");
+      const { readAnkiCollectionFile } =
+        await import("../../mobile/src/ankiCollectionFile");
+      configureVocabularyImport(readAnkiCollectionFile);
+    }
     const root = createRoot(document.getElementById("root")!);
     if (fixtureOptions.has("coastDevice")) {
       const { default: Device } =

@@ -1,10 +1,12 @@
 import {
   japaneseWord,
-  matureTargets,
+  indexTargets,
+  type TargetEntry,
   inspectTargets,
   type EvidenceNote,
 } from "./ankiKnowledgeSnapshot";
-import { guardAccount } from "./accountSubject";
+import { guardAccount, hasLiveSession } from "./accountSubject";
+import { ApiError } from "./api/errors";
 import { api } from "./instances";
 import { withRequestTimeout } from "./requestTimeout";
 import type { WordListRow } from "./types";
@@ -19,8 +21,23 @@ export function configureVocabularyImport(reader: ReadCollection) {
   readCollection = reader;
 }
 export const acceptsCollection = () => !!readCollection;
+export const vocabularyFileTypes = () =>
+  acceptsCollection() ? ".colpkg,.apkg,.txt" : ".txt";
 
 export class VocabularyFileError extends Error {}
+class ImportSessionError extends Error {}
+
+export function needsSignIn(error: unknown) {
+  return (
+    error instanceof ImportSessionError ||
+    (error instanceof ApiError && error.status === 401)
+  );
+}
+
+function requireSession() {
+  if (!hasLiveSession(api.token ?? ""))
+    throw new ImportSessionError("Sign in to save your words.");
+}
 
 export async function importVocabulary(file: File, signal: AbortSignal) {
   signal.throwIfAborted();
@@ -28,19 +45,21 @@ export async function importVocabulary(file: File, signal: AbortSignal) {
   if (name.endsWith(".txt")) {
     if (file.size > 1_000_000)
       throw new VocabularyFileError("Use a word list under 1 MB.");
-    const lines = (await withRequestTimeout(() => file.text()))
-      .split(/\r?\n/)
-      .filter((line) => line.trim());
+    const lines = (await withRequestTimeout(() => file.text())).split(/\r?\n/);
     signal.throwIfAborted();
-    const words = lines.map(japaneseWord).filter(Boolean);
-    const mature = [...new Set(words)];
-    return {
-      mature,
-      strong: [] as string[],
-      duplicates: words.length - mature.length,
-      excluded: lines.length - words.length,
-      unit: "lines",
-    };
+    const entries: TargetEntry[] = [];
+    let excluded = 0;
+    for (const [index, line] of lines.entries()) {
+      if (!line.trim()) continue;
+      const source = index + 1;
+      const word = japaneseWord(line);
+      if (word) entries.push({ source, word });
+      else {
+        entries.push({ source, reason: "No Japanese target" });
+        excluded++;
+      }
+    }
+    return { ...indexTargets(entries), excluded, unit: "lines" };
   }
   if (!readCollection)
     throw new VocabularyFileError("Use a .txt list, one word per line.");
@@ -59,7 +78,14 @@ export async function importVocabulary(file: File, signal: AbortSignal) {
     );
   }
   signal.throwIfAborted();
-  return { ...inspectTargets(notes), strong: matureTargets(notes, 180) };
+  try {
+    const result = inspectTargets(notes);
+    return { ...result, excluded: result.skippedCards, unit: "cards" };
+  } catch {
+    throw new VocabularyFileError(
+      "Too many targets to preview. Try a shorter word list.",
+    );
+  }
 }
 
 // A suggestion is never a word event. Favor evidence across multiple days
@@ -80,6 +106,7 @@ export function checkCandidates(words: WordListRow[]) {
 export async function knownForImport(
   signal: AbortSignal,
   existing?: Record<string, WordListRow["bucket"]>,
+  fresh = false,
 ) {
   signal.throwIfAborted();
   const check = guardAccount(api);
@@ -96,12 +123,16 @@ export async function knownForImport(
     check();
     signal.throwIfAborted();
     const page = await withRequestTimeout(() =>
-      api.wordsList("ja", {
-        bucket: "known",
-        sort: "alpha",
-        limit: 200,
-        offset,
-      }),
+      api.wordsList(
+        "ja",
+        {
+          bucket: "known",
+          sort: "alpha",
+          limit: 200,
+          offset,
+        },
+        fresh,
+      ),
     );
     check();
     signal.throwIfAborted();
@@ -123,6 +154,52 @@ export async function knownForImport(
   return new Set([...known].map((w) => w.normalize("NFKC").trim()));
 }
 
+/** Import is additive. Keep even tracked New and Word Box entries intact.
+ * Ask for review-only promotions too, then cover older servers via /list. */
+export async function importStandings(signal: AbortSignal) {
+  signal.throwIfAborted();
+  requireSession();
+  const check = guardAccount(api);
+  const { buckets, review } = await withRequestTimeout(() =>
+    api.wordsBuckets("ja", true),
+  );
+  check();
+  const known =
+    review?.lang === "ja"
+      ? new Set(
+          Object.keys(buckets)
+            .filter((w) => buckets[w] === "known")
+            .map((word) => word.normalize("NFKC").trim()),
+        )
+      : await knownForImport(signal, buckets, true);
+  check();
+  signal.throwIfAborted();
+  const tracked = new Set(
+    Object.keys(buckets).map((word) => word.normalize("NFKC").trim()),
+  );
+  const fresh = (word: string) => !known.has(word) && !tracked.has(word);
+  return { known, fresh };
+}
+
+export async function previewVocabulary(file: File, signal: AbortSignal) {
+  const check = guardAccount(api);
+  const result = await importVocabulary(file, signal);
+  check();
+  const status = result.mature.length ? await importStandings(signal) : null;
+  check();
+  signal.throwIfAborted();
+  const fresh = (word: string) => status?.fresh(word) ?? false;
+  const mature = result.mature.filter(fresh);
+  const strong = result.strong.filter(fresh);
+  const known = result.mature.filter((word) => status?.known.has(word)).length;
+  const inProgress = result.mature.length - mature.length - known;
+  for (const row of result.entries) {
+    if (row.reason || !row.word || fresh(row.word)) continue;
+    row.reason = status?.known.has(row.word) ? "Already known" : "In progress";
+  }
+  return { ...result, mature, strong, known, inProgress };
+}
+
 /** Also covers servers whose /buckets only projects explicit actions. */
 export async function studyVocabulary(signal: AbortSignal) {
   signal.throwIfAborted();
@@ -141,17 +218,30 @@ export async function saveKnown(
   signal: AbortSignal,
   onSaved: (word: string) => void,
   ids = new Map<string, string>(),
+  onExisting?: (word: string, recovered: boolean) => void,
 ) {
   const check = guardAccount(api);
-  if (!api.token) throw Error("Sign in to save your words.");
   // One event per confirmed word, with bounded batches and stable IDs
   // across retries. This is the same action as the individual Known button.
   const list = [...new Set(words)];
   for (let i = 0; i < list.length; i += 100) {
     check();
     signal.throwIfAborted();
+    requireSession();
+    let batch = list.slice(i, i + 100);
+    if (onExisting) {
+      // An import can span multiple requests. Respect another device's
+      // changes between batches, including a flag set while offline.
+      const { known, fresh } = await importStandings(signal);
+      check();
+      signal.throwIfAborted();
+      requireSession();
+      for (const word of batch)
+        if (!fresh(word)) onExisting(word, ids.has(word) && known.has(word));
+      batch = batch.filter(fresh);
+      if (!batch.length) continue;
+    }
     const now = Date.now();
-    const batch = list.slice(i, i + 100);
     for (const lemma of batch)
       if (!ids.has(lemma)) ids.set(lemma, crypto.randomUUID());
     const actions = batch.map((lemma) => ({
@@ -168,7 +258,9 @@ export async function saveKnown(
     check();
     signal.throwIfAborted();
     if (response.stored !== actions.length) {
-      const known = await knownForImport(signal);
+      const known = onExisting
+        ? (await importStandings(signal)).known
+        : await knownForImport(signal);
       check();
       signal.throwIfAborted();
       let remaining = false;

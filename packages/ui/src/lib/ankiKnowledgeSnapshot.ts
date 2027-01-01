@@ -103,69 +103,135 @@ export function japaneseWord(value: string) {
 }
 
 export function matureTargets(notes: EvidenceNote[], minimum = 21) {
-  return inspectTargets(notes, minimum).mature;
-}
-
-// Cloze c1 is card ordinal 0. Siblings on the same note can have different
-// schedules. A bold span inside a cloze must follow that cloze's card too.
-function clozeTargets(raw: string, intervals: Map<number, number>) {
-  const words = new Map<string, number>();
-  for (const match of raw.matchAll(/\{\{c(\d+)::([^{}]*?)\}\}/gi)) {
-    const days = intervals.get(Number(match[1]) - 1);
-    if (!days) continue;
-    const word = japaneseWord(cleanAnkiField(match[2].split("::")[0]));
-    if (word) words.set(word, Math.max(words.get(word) ?? 0, days));
-  }
-  return words;
-}
-
-export function inspectTargets(notes: EvidenceNote[], minimum = 21) {
-  let eligible = 0,
-    occurrences = 0;
+  // The read-only desktop exporter needs no per-card preview. Reduce
+  // repeated template targets before expanding them into words.
   const found = new Map<string, number>();
   for (const note of notes) {
-    let days = 0;
-    const intervals = new Map<number, number>();
+    const targets = targetsForCard(note);
+    const best = new Map<Set<string>, number>();
     for (const card of note.cards) {
-      if (!(card.queue === 2 && card.reps > 0 && card.intervalDays >= minimum))
-        continue;
-      days = Math.max(days, card.intervalDays);
-      if (card.ordinal !== undefined)
-        intervals.set(card.ordinal, card.intervalDays);
+      if (skipReason(card, minimum)) continue;
+      const words = targets(card);
+      if (words)
+        best.set(words, Math.max(best.get(words) ?? 0, card.intervalDays));
     }
-    if (!days) continue;
-    for (const field of fieldChoices(note)) {
-      if (/\{\{c\d*::/i.test(field.raw)) {
-        const targets = clozeTargets(field.raw, intervals);
-        if (targets.size) {
-          eligible++;
-          occurrences += targets.size;
-          for (const [word, interval] of targets)
-            found.set(word, Math.max(found.get(word) ?? 0, interval));
-        }
-        break;
+    for (const [words, days] of best)
+      for (const word of words)
+        found.set(word, Math.max(found.get(word) ?? 0, days));
+  }
+  return [...found].sort((a, b) => b[1] - a[1]).map(([word]) => word);
+}
+
+/** A local position and a validated target are enough to explain a skip.
+ * Never copy the original fields, media or invalid input into the preview. */
+export interface TargetEntry {
+  source: number;
+  card?: number;
+  word?: string;
+  days?: number;
+  reason?: string;
+}
+
+// The most mature eligible copy represents the target, even if it comes
+// later. This keeps the 180-day filter consistent with the row labels.
+export function indexTargets(entries: TargetEntry[]) {
+  const best = new Map<string, TargetEntry>();
+  let duplicates = 0;
+  for (const row of entries) {
+    if (!row.word || row.reason) continue;
+    const previous = best.get(row.word);
+    if (previous) {
+      duplicates++;
+      if ((previous.days ?? 0) >= (row.days ?? 0)) {
+        row.reason = "Duplicate";
+        continue;
       }
-      const words = field.highlighted.length
+      previous.reason = "Duplicate";
+    }
+    best.set(row.word, row);
+  }
+  const sorted = [...best].sort(
+    ([, a], [, b]) => (b.days ?? 0) - (a.days ?? 0),
+  );
+  return {
+    entries,
+    duplicates,
+    mature: sorted.map(([word]) => word),
+    strong: sorted
+      .filter(([, row]) => (row.days ?? 0) >= 180)
+      .map(([word]) => word),
+  };
+}
+
+function targetsForCard(note: EvidenceNote) {
+  const fields = fieldChoices(note);
+  const clozes = new Map<number, Set<string>>();
+  let numbered = false;
+  for (const field of fields) {
+    if (/\{\{c\d*::/i.test(field.raw)) {
+      numbered = true;
+      // Different fields can hold different cards on a single note.
+      for (const m of field.raw.matchAll(/\{\{c(\d+)::([^{}]*?)\}\}/gi)) {
+        const ordinal = Number(m[1]) - 1;
+        const word = japaneseWord(cleanAnkiField(m[2].split("::")[0]));
+        if (!word) continue;
+        const words = clozes.get(ordinal) ?? new Set<string>();
+        words.add(word);
+        clozes.set(ordinal, words);
+      }
+    } else if (!numbered) {
+      const candidates = field.highlighted.length
         ? field.highlighted
         : preferred.indexOf(field.name) < 5
           ? [field.whole]
           : [];
-      const targets = words.map(japaneseWord).filter(Boolean);
-      if (!targets.length) continue;
-      eligible++;
-      occurrences += targets.length;
-      for (const word of targets)
-        found.set(word, Math.max(found.get(word) ?? 0, days));
-      break;
+      const words = new Set(candidates.map(japaneseWord).filter(Boolean));
+      if (words.size) return () => words;
     }
   }
-  const mature = [...found].sort((a, b) => b[1] - a[1]).map(([word]) => word);
-  return {
-    mature,
-    duplicates: occurrences - found.size,
-    excluded: notes.length - eligible,
-    unit: "notes",
+  return (card: EvidenceCard) =>
+    card.ordinal === undefined ? undefined : clozes.get(card.ordinal);
+}
+
+function skipReason(card: EvidenceCard, minimum: number) {
+  if (card.queue === -1) return "Suspended";
+  if (card.queue !== 2 || !Number.isSafeInteger(card.reps) || card.reps < 1)
+    return "Not in review";
+  if (!Number.isSafeInteger(card.intervalDays)) return "Invalid interval";
+  if (card.intervalDays < minimum) return "Under " + minimum + " days";
+}
+
+export function inspectTargets(notes: EvidenceNote[], minimum = 21) {
+  const entries: TargetEntry[] = [];
+  let excluded = 0;
+  let skippedCards = 0;
+  const append = (entry: TargetEntry) => {
+    // Bound repeated templates and highlighted spans on mobile.
+    if (entries.length >= 150_000)
+      throw Error("Too many Anki targets for a preview");
+    entries.push(entry);
   };
+  for (const [i, note] of notes.entries()) {
+    const source = i + 1;
+    const targets = targetsForCard(note);
+    let eligible = false;
+    if (!note.cards.length) append({ source, reason: "No cards" });
+    for (const [j, card] of note.cards.entries()) {
+      const position = { source, card: (card.ordinal ?? j) + 1 };
+      const words = targets(card);
+      const reason = skipReason(card, minimum);
+      if (reason || !words?.size) {
+        append({ ...position, reason: reason ?? "No Japanese target" });
+        skippedCards++;
+        continue;
+      }
+      eligible = true;
+      for (const word of words)
+        append({ ...position, word, days: card.intervalDays });
+    }
+    if (!eligible) excluded++;
+  }
+  return { ...indexTargets(entries), excluded, skippedCards, unit: "notes" };
 }
 
 function fieldChoices(note: EvidenceNote) {

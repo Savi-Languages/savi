@@ -106,6 +106,14 @@ export function serveReadingLibrary(
     const batches = JSON.parse(sessionStorage.getItem("qa.events") ?? "[]");
     batches.push(body);
     sessionStorage.setItem("qa.events", JSON.stringify(batches));
+    if (
+      fixtureOptions.has("mobileAnki") &&
+      body.actions?.[0]?.kind === "marked_known" &&
+      sessionStorage.getItem("qa.loseImportReply")
+    ) {
+      sessionStorage.removeItem("qa.loseImportReply");
+      throw Error("Synthetic connection loss after the server saved a word");
+    }
     const stored =
       (body.encounters?.length ?? 0) +
       (body.reviews?.length ?? 0) +
@@ -169,6 +177,22 @@ export function serveReadingLibrary(
         : { 学校: "known", 猫: "new" },
     });
   if (fixtureOptions.has("vocabulary") && path === "/v2/words/ja/buckets") {
+    if (fixtureOptions.has("mobileAnki")) {
+      const buckets: Record<string, string> = {
+        学校: "known",
+        仕事: "word_box",
+      };
+      const batches = JSON.parse(sessionStorage.getItem("qa.events") ?? "[]");
+      for (const batch of batches)
+        for (const action of batch.actions ?? [])
+          if (action.kind === "marked_known" && action.lang === "ja")
+            buckets[action.lemma] = "known";
+      const review =
+        url.searchParams.get("review") === "true"
+          ? { lang: "ja", dueAtMs: {} }
+          : undefined;
+      return respond({ buckets, review });
+    }
     return respond({ buckets: { 学校: "known" } });
   }
   if (practiceFixture && path === "/v2/chat/sessions/s1/turns") {

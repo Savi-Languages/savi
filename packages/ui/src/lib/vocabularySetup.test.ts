@@ -7,6 +7,7 @@ import {
 } from "./ankiKnowledgeSnapshot";
 import {
   importVocabulary,
+  previewVocabulary,
   checkCandidates,
   knownForImport,
   saveKnown,
@@ -16,6 +17,25 @@ import type { WordListRow } from "./types";
 afterEach(() => {
   api.setToken("");
   vi.restoreAllMocks();
+});
+
+it("keeps a large repeated target export independent of the preview", () => {
+  const words = Array.from({ length: 151 }, (_, i) =>
+    String.fromCharCode(0x4e00 + i),
+  );
+  const notes = [
+    {
+      fields: { Front: words.map((word) => "<b>" + word + "</b>").join(" ") },
+      cards: Array(1000).fill({ intervalDays: 22, queue: 2, reps: 4 }),
+    },
+  ];
+  expect(matureTargets(notes)).toEqual(words);
+  expect(() => inspectTargets(notes)).toThrow(/Too many/);
+});
+
+it("counts a note with no cards separately from skipped cards", () => {
+  const result = inspectTargets([{ fields: { Word: "雪" }, cards: [] }]);
+  expect(result).toMatchObject({ excluded: 1, skippedCards: 0, mature: [] });
 });
 
 it("distinguishes targets, sentences, duplicate and suspended cards", () => {
@@ -61,6 +81,64 @@ it("keeps cloze targets tied to their own card schedules", () => {
   expect(inspectTargets(missing)).toMatchObject({ mature: [], excluded: 1 });
 });
 
+it("finds a later eligible cloze without promoting a sibling", () => {
+  const notes = [
+    {
+      fields: { Front: "{{c1::学校}}", Text: "{{c2::時間}}" },
+      cards: [
+        { ordinal: 0, intervalDays: 260, queue: -1, reps: 7 },
+        { ordinal: 1, intervalDays: 25, queue: 2, reps: 3 },
+      ],
+    },
+  ];
+  expect(matureTargets(notes)).toEqual(["時間"]);
+  expect(matureTargets(notes, 180)).toEqual([]);
+});
+
+it("keeps an explicit target ahead of secondary example fields", () => {
+  const notes = [
+    {
+      fields: { Word: "雨", Sentence: "今日は{{c1::雪}}" },
+      cards: [{ ordinal: 0, intervalDays: 30, queue: 2, reps: 4 }],
+    },
+  ];
+  expect(matureTargets(notes)).toEqual(["雨"]);
+});
+
+it("normalizes lines and skips review-only words", async () => {
+  api.setToken("dev:learner");
+  vi.spyOn(api, "wordsBuckets").mockResolvedValue({
+    buckets: { アメ: "known", " 仕事 ": "word_box" },
+    review: { lang: "ja", dueAtMs: {} },
+  });
+  const list = vi.spyOn(api, "wordsList");
+  const text = "ｱﾒ\n\nアメ\n仕事\n雨\n[private note]";
+  const file = new File([text], "local.txt");
+  const result = await previewVocabulary(file, new AbortController().signal);
+  expect(result.mature).toEqual(["雨"]);
+  expect(result.entries).toEqual([
+    { source: 1, word: "アメ", reason: "Already known" },
+    { source: 3, word: "アメ", reason: "Duplicate" },
+    { source: 4, word: "仕事", reason: "In progress" },
+    { source: 5, word: "雨" },
+    { source: 6, reason: "No Japanese target" },
+  ]);
+  expect(await file.text()).toBe(text);
+  expect(list).not.toHaveBeenCalled();
+});
+
+it("rejects an expired session before writing any word", async () => {
+  api.setToken("qa." + btoa(JSON.stringify({ sub: "qa", exp: 1 })) + ".qa");
+  const post = vi.spyOn(api, "postEvents").mockResolvedValue({
+    stored: 1,
+    maxSeq: 1,
+  });
+  await expect(
+    saveKnown(["雨"], new AbortController().signal, vi.fn()),
+  ).rejects.toThrow(/sign in/i);
+  expect(post).not.toHaveBeenCalled();
+});
+
 it("requires complete known-list pages before offering a preview", async () => {
   const words = [{ bucket: "known", lemma: "学校" } as WordListRow];
   vi.spyOn(api, "wordsList").mockResolvedValue({
@@ -103,6 +181,21 @@ it("stops mid-import if the account changes", async () => {
     saveKnown(["仕事", "学校"], new AbortController().signal, vi.fn()),
   ).rejects.toThrow("Account changed");
   expect(mark).toHaveBeenCalledTimes(1);
+});
+
+it("checks the session again before the next batch", async () => {
+  api.setToken("dev:qa");
+  const mark = vi.spyOn(api, "postEvents").mockImplementation(async () => {
+    api.setToken("qa." + btoa(JSON.stringify({ sub: "qa", exp: 1 })) + ".qa");
+    return { stored: 100, maxSeq: 100 };
+  });
+  const words = Array.from({ length: 101 }, (_, i) => String(i));
+  const saved = vi.fn();
+  await expect(
+    saveKnown(words, new AbortController().signal, saved),
+  ).rejects.toThrow(/sign in/i);
+  expect(mark).toHaveBeenCalledTimes(1);
+  expect(saved).toHaveBeenCalledTimes(100);
 });
 
 it("excludes known and mature words across pages", async () => {

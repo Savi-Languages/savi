@@ -3,6 +3,41 @@ import { describe, expect, it } from "vitest";
 import { ApiClient, ApiError, BASE_URL_KEY, TOKEN_KEY } from "./api";
 import { MemoryStorage } from "./api.testFixtures";
 
+it("includes review-only words on request", async () => {
+  const { client, calls } = makeClient();
+  await client.wordsBuckets("ja");
+  await client.wordsBuckets("ja", true);
+  expect(calls.map((c) => c.url)).toEqual([
+    "http://default.local/v2/words/ja/buckets",
+    "http://default.local/v2/words/ja/buckets?review=true",
+  ]);
+});
+
+it("keeps stale native responses out of import checks", async () => {
+  const { client, calls } = makeClient();
+  await client.wordsBuckets("ja");
+  await client.wordsBuckets("ja", true);
+  await client.wordsList("ja", {});
+  await client.wordsList("ja", { bucket: "known" }, true);
+  expect(calls.map((c) => c.init?.cache)).toEqual([
+    undefined,
+    "no-store",
+    undefined,
+    "no-store",
+  ]);
+});
+
+it("rejects an offline response during a fresh word lookup", async () => {
+  const client = new ApiClient({
+    storage: new MemoryStorage(),
+    defaultOrigin: "http://default.local",
+    fetchFn: async () =>
+      new Response('{"buckets":{}}', { headers: { "x-savi-offline": "1" } }),
+  });
+  await expect(client.wordsBuckets("ja")).resolves.toEqual({ buckets: {} });
+  await expect(client.wordsBuckets("ja", true)).rejects.toThrow(/Reconnect/);
+});
+
 it("marks only offline engagement responses as cached", async () => {
   let offline = true;
   const client = new ApiClient({

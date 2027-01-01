@@ -101,3 +101,50 @@ dialog.coast-dialog[open] .reading-dialog-footer label.anki-input {
   font-size: 14px;
   color: var(--coast-muted);
 }
+.vocab-preview {
+  border-block: 1px solid var(--coast-line);
+  padding-block: 12px 4px;
+  line-height: 1.55;
+}
+.vocab-preview > p:first-child {
+  font-weight: 600;
+}
+.vocab-preview button,
+.vocab-preview summary {
+  min-height: 44px;
+  cursor: pointer;
+  padding-block: 10px;
+  color: var(--coast-focus);
+  font-weight: 600;
+}
+.vocab-preview small {
+  display: block;
+  font-size: 13px;
+  color: var(--coast-muted);
+}
+.vocab-preview ol {
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+}
+.vocab-preview li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  padding: 8px 0;
+  border-top: 1px solid var(--coast-line);
+  overflow-wrap: anywhere;
+}
+.vocab-preview li small {
+  flex-basis: 100%;
+}
+.vocab-preview li strong {
+  font-size: 16px;
+}
+.vocab-preview li span {
+  margin-inline-start: auto;
+}
+.vocab-preview [aria-live] {
+  flex-shrink: 0;
+  margin-inline: 4px;
+}

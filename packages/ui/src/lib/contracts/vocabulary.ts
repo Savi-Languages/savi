@@ -78,6 +78,7 @@ export interface WordsReport {
  *  words; `WordsReport` cannot, since it omits Known. */
 export interface WordsBuckets {
   buckets: Record<string, Bucket>;
+  review?: { lang: string; dueAtMs: Record<string, number> };
 }
 
 // ── Lexical coverage by frequency band (SV-22) ───────────────────────────
