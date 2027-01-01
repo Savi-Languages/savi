@@ -89,6 +89,21 @@ it("explains a slow model and keeps the local result", async () => {
   expect(vi.getTimerCount()).toBe(0);
 });
 
+it("keeps offline intent through decode on a cache miss", async () => {
+  const state = { onLine: false };
+  vi.stubGlobal("navigator", state);
+  const status = vi.fn();
+  const job = run(status, new AbortController().signal);
+  state.onLine = true;
+  await vi.advanceTimersByTimeAsync(1);
+  emit({ type: "download", progress: { status: "initiate" } });
+  emit({ type: "error", error: "Offline transcription files missing" });
+  await expect(job).rejects.toThrow(/offline.*transcript file/i);
+  expect(post.mock.calls[0][0].offline).toBe(true);
+  expect(status).not.toHaveBeenCalledWith(expect.stringMatching(/download/i));
+  expect(terminate).toHaveBeenCalledOnce();
+});
+
 it("cleans up if a progress handler fails", async () => {
   const controller = new AbortController();
   const job = run((message) => {

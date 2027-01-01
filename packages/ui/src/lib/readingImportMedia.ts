@@ -159,7 +159,15 @@ export function readingFromTranscript(
 }
 export function transcriptionWorkerError(detail: string): Error {
   const cause = new Error(detail);
-  if (/failed to fetch|load failed|networkerror|network request/i.test(detail))
+  if (detail === "Offline transcription files missing")
+    return new Error(
+      "This model isn’t ready offline. Use it once while connected or " +
+        "add a transcript file.",
+      { cause },
+    );
+  const failed =
+    /failed to (fetch|download)|load failed|network(error| request)/i;
+  if (failed.test(detail))
     return new Error(
       "Transcription files couldn’t download. Check your connection and retry.",
       { cause },
@@ -184,6 +192,7 @@ export async function transcribeReadingAudio(
 ): Promise<ReadingDocument> {
   if (transcriptionHost)
     return transcriptionHost.transcribe(file, lang, model, onProgress, signal);
+  const offline = globalThis.navigator?.onLine === false;
   if (file.size > 20 * 1024 * 1024)
     throw Error(
       "On-device transcription supports audio up to 20 MB. Import an " +
@@ -268,6 +277,7 @@ export async function transcribeReadingAudio(
       } else if (m.type === "transcribing")
         progress("Transcribing on this device… Keep this page open.");
       else if (m.type === "download") {
+        if (offline) return;
         const p = m.progress;
         progress(
           p.status === "progress"
@@ -282,7 +292,7 @@ export async function transcribeReadingAudio(
     progress("Loading the on-device transcription model…");
     if (closed) return;
     try {
-      worker.postMessage({ audio: mono, lang, model }, [mono.buffer]);
+      worker.postMessage({ audio: mono, lang, model, offline }, [mono.buffer]);
     } catch (error) {
       finish();
       reject(error);
