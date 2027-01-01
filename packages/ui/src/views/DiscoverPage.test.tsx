@@ -9,6 +9,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import DiscoverPage from "./DiscoverPage";
+import * as navigation from "../lib/navigation";
 import { api } from "../lib/instances";
 import { useAppLang } from "../lib/appLang";
 import { useReadingSummaries } from "../lib/useReadingSummaries";
@@ -260,4 +261,132 @@ it("matches regional tags without regard to letter case", async () => {
   view.rerender(<DiscoverPage picks />);
   expect(screen.getByDisplayValue("Any region")).toBeTruthy();
   await screen.findByText("Rain");
+});
+
+function twoBooks() {
+  shelf(book, { ...book, id: "walk", title: "Walk" });
+  vi.mocked(api.wordsBuckets).mockResolvedValue({
+    buckets: { river: "known", bridge: "new" },
+  });
+  return vi
+    .spyOn(ReadingRepository.prototype, "cachedDocument")
+    .mockImplementation(async (id) => ({
+      id,
+      title: id === book.id ? book.title : "Walk",
+      lang: book.lang,
+      author: book.author,
+      sentences: [
+        { text: "River" },
+        { text: id === book.id ? "river river bridge" : "bridge ".repeat(3) },
+      ],
+    }));
+}
+
+const compare = async () => {
+  const button = await screen.findByRole("button", {
+    name: "Compare saved titles",
+  });
+  fireEvent.click(button);
+};
+
+it("compares whole texts only on request with one profile", async () => {
+  const cached = twoBooks();
+  const open = vi
+    .spyOn(navigation, "navigate")
+    .mockImplementation(() => undefined);
+  render(<DiscoverPage picks />);
+  await screen.findByText("Walk");
+  expect(cached).not.toHaveBeenCalled();
+  await compare();
+  await screen.findByText(/75% of 4/);
+  await screen.findByText(/25% of 4/);
+  expect(screen.getAllByText(/could reach 100%/)).toHaveLength(2);
+  expect(api.wordsBuckets).toHaveBeenCalledTimes(1);
+  expect(cached).toHaveBeenCalledTimes(2);
+  fireEvent.click(screen.getByRole("button", { name: /bridge.*3 uses/ }));
+  await waitFor(() =>
+    expect(open).toHaveBeenCalledWith(
+      expect.objectContaining({
+        bookId: "walk",
+        encounter: expect.objectContaining({
+          index: 1,
+          text: "bridge ".repeat(3),
+        }),
+      }),
+    ),
+  );
+});
+
+it("does not jump to a changed line", async () => {
+  const cached = twoBooks();
+  const open = vi
+    .spyOn(navigation, "navigate")
+    .mockImplementation(() => undefined);
+  render(<DiscoverPage picks />);
+  await compare();
+  const example = await screen.findByRole("button", { name: /bridge.*3 uses/ });
+  cached.mockResolvedValue(undefined);
+  fireEvent.click(example);
+  await screen.findByText(/Reopen the comparison/);
+  expect(open).not.toHaveBeenCalled();
+});
+
+it("explains absent copies without hiding the other comparison", async () => {
+  twoBooks().mockResolvedValueOnce(undefined);
+  const view = render(<DiscoverPage picks />);
+  await compare();
+  await screen.findByText(/Open this title to save/);
+  await screen.findByText(/25% of 4/);
+  api.setToken("dev:other");
+  shelf(book);
+  view.rerender(<DiscoverPage picks />);
+  expect(screen.queryByText(/25% of 4/)).toBeNull();
+});
+
+it("opens only the last line chosen across both titles", async () => {
+  const cached = twoBooks();
+  const open = vi
+    .spyOn(navigation, "navigate")
+    .mockImplementation(() => undefined);
+  render(<DiscoverPage picks />);
+  await compare();
+  const slow = await screen.findByRole("button", { name: /bridge.*1 use/ });
+  const fast = await screen.findByRole("button", { name: /bridge.*3 uses/ });
+  const original = cached.getMockImplementation()!;
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  cached.mockImplementationOnce(async (id) => {
+    await gate;
+    return original(id);
+  });
+  fireEvent.click(slow);
+  fireEvent.click(fast);
+  await waitFor(() =>
+    expect(open).toHaveBeenCalledWith(
+      expect.objectContaining({ bookId: "walk" }),
+    ),
+  );
+  await act(async () => release());
+  expect(open).toHaveBeenCalledTimes(1);
+});
+
+it("drops a delayed comparison if signed out", async () => {
+  const cached = twoBooks();
+  const original = cached.getMockImplementation()!;
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  cached.mockImplementationOnce(async (id) => {
+    await gate;
+    return original(id);
+  });
+  render(<DiscoverPage picks />);
+  await compare();
+  await screen.findByText(/25% of 4/);
+  api.setToken("");
+  await act(async () => release());
+  expect(screen.queryByText(/75% of 4/)).toBeNull();
 });

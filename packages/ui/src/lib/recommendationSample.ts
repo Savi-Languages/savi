@@ -3,18 +3,22 @@ import { hasAudioTiming } from "./reading/timing";
 import { spokenCaptionText } from "./captionDialogue";
 import { segmentReadingText } from "./readingStudy";
 
+export function recommendationWords(line: ReadingSentence, lang: string) {
+  const text = spokenCaptionText(line.text, lang);
+  // Episode readings often have cue timing and no aligned word array.
+  return segmentReadingText(text, lang).flatMap((t) =>
+    t.lemma && t.reportable !== false && /\p{L}/u.test(t.lemma)
+      ? [t.lemma.normalize("NFKC").toLowerCase()]
+      : [],
+  );
+}
+
 export function sampleLines(lines: ReadingSentence[], lang: string) {
   const words = new Set<string>();
   const span: Array<[number, number]> = [];
   let count = 0;
   for (const line of lines.slice(0, 20)) {
-    const text = spokenCaptionText(line.text, lang);
-    // Episode readings often have cue timing and no aligned word array.
-    const tokens = segmentReadingText(text, lang).flatMap((t) =>
-      t.lemma && t.reportable !== false && /\p{L}/u.test(t.lemma)
-        ? [t.lemma.normalize("NFKC").toLowerCase()]
-        : [],
-    );
+    const tokens = recommendationWords(line, lang);
     for (const word of tokens) words.add(word);
     const { startMs: start, endMs: end } = line;
     if (

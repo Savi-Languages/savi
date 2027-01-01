@@ -122,6 +122,7 @@ type Ranked = {
   revision: number;
   lang: string;
   scores: Map<string, PickScore>;
+  profile?: ReadonlyMap<string, string>;
   checking: boolean;
 };
 export function useScores(
@@ -152,7 +153,7 @@ export function useScores(
         const scores = new Map<string, PickScore>();
         for (const [id, sample] of samples)
           scores.set(id, evaluateSample(sample, index, prefs));
-        set({ books, lang, revision, scores, checking });
+        set({ books, lang, revision, scores, checking, profile: index });
       }
       // Local timing stays usable while the vocabulary service is pending.
       publish(true);
@@ -173,6 +174,7 @@ export function useScores(
       : undefined;
   return {
     scores: current?.scores ?? new Map<string, PickScore>(),
+    profile: current?.profile,
     sampling: books.length > 0 && !current,
     checking: books.length > 0 && (current?.checking ?? true),
   };

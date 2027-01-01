@@ -1,0 +1,43 @@
+.discover-page > .compare-picks,
+.pick-comparison button {
+  color: var(--coast-focus);
+  min-height: 44px;
+  font-weight: 600;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.pick-comparison {
+  display: grid;
+  gap: 16px;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--coast-ink);
+  overflow-wrap: anywhere;
+}
+.pick-comparison section {
+  min-width: 0;
+  display: grid;
+  padding: 16px;
+  border-radius: 18px;
+  background: var(--coast-soft);
+}
+.pick-comparison label {
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+.pick-comparison select {
+  display: block;
+  width: 100%;
+  margin: 6px 0 12px;
+  padding: 0 10px;
+  border-radius: 12px;
+  text-overflow: ellipsis;
+}
+.pick-comparison p + p {
+  margin-top: 8px;
+}
+.pick-comparison section > button:last-child {
+  border-top: 1px solid var(--coast-line);
+  margin-top: 8px;
+}

@@ -1,6 +1,7 @@
 import { readingAccountScope } from "../lib/readingRepository";
 import { bookArt } from "./bookArt";
 import ReadingDialog from "./ReadingDialog";
+import PickComparison from "./PickComparison";
 import Icon from "./Icon";
 import Recommendations, { preferences, useScores } from "./Recommendations";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -146,7 +147,11 @@ function Picks({
       ).filter((b) => !b.progress.archived && !b.progress.finished),
     [books, lang],
   );
-  const { scores, sampling, checking } = useScores(candidates, lang, revision);
+  const { scores, sampling, checking, profile } = useScores(
+    candidates,
+    lang,
+    revision,
+  );
   const omitted = useMemo(() => {
     // Upgrade previous IDs while the original revision is still on the shelf.
     const ids = new Set(hidden);
@@ -258,7 +263,7 @@ function Picks({
           Maximum duration
           <select value={minutes} onChange={(e) => limit(e.target.value)}>
             <option value="">Any length</option>
-            {[5, 15, 30, 60].map((n) => (
+            {[5, 15, 20, 30, 60].map((n) => (
               <option key={n} value={n}>
                 {n} min
               </option>
@@ -309,6 +314,7 @@ function Picks({
           Clear filters
         </button>
       </details>
+      <PickComparison books={items} profile={profile} checking={checking} />
       {first ? (
         <article data-coast-art="">
           <Glyph name={first.source?.showTitle ? "Fruit" : bookArt(first)} />
