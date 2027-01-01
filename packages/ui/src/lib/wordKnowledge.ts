@@ -6,6 +6,7 @@ export type Signal =
   | "exposure"
   | "lookup"
   | "episodeHit"
+  | "episodeHard"
   | "episodeMiss"
   | "again"
   | "hard"
@@ -29,6 +30,8 @@ export interface Evidence {
   sight: number;
   test: number;
   last: string;
+  // Optional for older evidence. A hard or missed review cancels the hit.
+  lastHitAt?: number;
   episodes?: number[];
   shows?: number[];
 }
@@ -40,7 +43,7 @@ export function updateEvidence(
   at: number,
   id = "",
 ): Evidence {
-  const e = old ?? {
+  const e: Evidence = old ?? {
     hit: 0,
     miss: 0,
     at: 0,
@@ -64,8 +67,9 @@ export function updateEvidence(
       exposure: 0.1,
       lookup: -0.38,
       episodeHit: 0.4,
+      episodeHard: 0.4,
       episodeMiss: -0.55,
-    }[signal as "exposure" | "lookup" | "episodeHit" | "episodeMiss"];
+    }[signal as Exclude<Signal, "again" | "hard" | "good" | "easy">];
     return {
       ...e,
       at,
@@ -73,6 +77,12 @@ export function updateEvidence(
       miss: e.miss * weight,
       hint: Math.max(-1.6, Math.min(1.6, e.hint * 0.5 ** (age / 21) + delta)),
       sight: signal === "exposure" ? at : e.sight,
+      lastHitAt:
+        signal === "exposure"
+          ? e.lastHitAt
+          : signal === "episodeHit"
+            ? at
+            : undefined,
       last: id || e.last,
     };
   }
@@ -82,6 +92,7 @@ export function updateEvidence(
     ...e,
     at,
     test: at,
+    lastHitAt: grade === 1 ? at : undefined,
     last: id,
     hit: e.hit * weight + grade * credit,
     miss: e.miss * weight + (1 - grade) * credit,

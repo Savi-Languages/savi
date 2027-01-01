@@ -1,28 +1,29 @@
 import "../coast/episode-recall.css";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
-  estimateCue,
   nextAttempt,
   recallStats,
   type RecallSession,
-  type Mode,
 } from "../lib/episodeRecall";
 import type { SidecarLine } from "../lib/types";
 import ReadingDialog from "./ReadingDialog";
 
-const modes = ["listening", "reading"] as const;
+import { modes } from "../lib/recallEstimates";
+import RecallComparison from "./RecallComparison";
 function elapsed(ms: number) {
   const minutes = Math.floor(Math.max(0, ms) / 60000);
   if (minutes < 1) return "under a minute";
   if (minutes < 60) return minutes + " min";
   if (minutes < 1440) return Math.floor(minutes / 60) + " hr";
-  return Math.floor(minutes / 1440) + " days";
+  const days = Math.floor(minutes / 1440);
+  return days === 1 ? "1 day" : days + " days";
 }
 
 export default function EpisodeRecall({
   session,
   lang,
   lines,
+  source,
   play,
   stop,
   close,
@@ -30,6 +31,7 @@ export default function EpisodeRecall({
   session: RecallSession;
   lang: string;
   lines: SidecarLine[];
+  source?: string;
   play: (cue: SidecarLine, onProgress?: () => void) => Promise<void>;
   stop: () => void;
   close: () => void;
@@ -108,48 +110,46 @@ export default function EpisodeRecall({
       close();
     }
   }
-  function comparison(mode: Mode) {
-    const pairs = base.samples.flatMap((s) => {
-      const a = s[mode];
-      if (a === null) return [];
-      const b = estimateCue(lines[s.cue].text, mode, Date.now(), lang);
-      return b === null ? [] : [[a, b]];
-    });
-    if (!pairs.length) return "Estimate unavailable";
-    const mean = (i: number) =>
-      Math.round(pairs.reduce((n, p) => n + p[i], 0) / pairs.length / 100);
-    const delta = mean(1) - mean(0);
-    return (
-      mean(0) +
-      "% → " +
-      mean(1) +
-      "% (" +
-      (delta > 0 ? "+" : "") +
-      delta +
-      " points, " +
-      pairs.length +
-      " lines)"
-    );
-  }
   return (
     <ReadingDialog page title="Episode recall" onClose={close}>
       <section className="coast-recall">
         <p>
-          First opened {elapsed(Date.now() - base.at)} ago ·{" "}
-          {base.samples.length} sampled lines
+          Sample saved {new Date(base.at).toLocaleDateString()} ·{" "}
+          {elapsed(Date.now() - base.at)} ago
         </p>
+        {started && !next && (
+          <>
+            <h3>Self-reported understanding</h3>
+            {modes.map((mode) => {
+              const { hits, n, elapsed: times } = recallStats(marks, mode);
+              return (
+                <p key={mode}>
+                  {mode} ·{" "}
+                  {n
+                    ? hits +
+                      " of " +
+                      n +
+                      " after " +
+                      times.map(elapsed).join(", ")
+                    : "No answers"}
+                </p>
+              );
+            })}
+          </>
+        )}
         {!started || !next ? (
           <>
-            <h3>Word estimates</h3>
-            <p>
-              Based on earlier word practice where the same words have evidence.
-              These percentages estimate familiarity.
-            </p>
-            {modes.map((mode) => (
-              <p key={mode}>
-                {mode} · {comparison(mode)}
-              </p>
-            ))}
+            <RecallComparison
+              marks={marks}
+              session={session}
+              lines={lines}
+              lang={lang}
+              source={source}
+              complete={!next}
+              replay={(cue) => void replay(cue)}
+              stop={stop}
+              close={close}
+            />
             {!started && (
               <>
                 <p>
@@ -196,39 +196,6 @@ export default function EpisodeRecall({
                 {["Yes", "Not yet", "Skip"][i]}
               </button>
             ))}
-          </>
-        )}
-        {started && !next && (
-          <>
-            <h3>Self-reported understanding</h3>
-            {modes.map((mode) => {
-              const { hits, n, elapsed: times } = recallStats(marks, mode);
-              return (
-                <p key={mode}>
-                  {mode} ·{" "}
-                  {n
-                    ? hits +
-                      " of " +
-                      n +
-                      " after " +
-                      times.map(elapsed).join(", ")
-                    : "No answers"}
-                </p>
-              );
-            })}
-            {base.samples.map((s, i) =>
-              marks
-                .slice(2 * i + 1, 2 * i + 3)
-                .some((m) => m.result === false) ? (
-                <button
-                  key={s.cue}
-                  className="coast-sheet-row"
-                  onClick={() => void replay(s.cue)}
-                >
-                  Replay line {i + 1} · {lines[s.cue].text}
-                </button>
-              ) : null,
-            )}
           </>
         )}
         {failed && (

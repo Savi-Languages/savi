@@ -1,4 +1,5 @@
 import { loadAudioSync } from "@ui/lib/audioSyncSettings";
+import { learnerKey, observe } from "@ui/lib/localEvidence";
 import { configureReadingTranscription } from "@ui/lib/readingImportMedia";
 import { sampleAudio } from "./sampleAudio";
 import { createRoot } from "react-dom/client";
@@ -68,6 +69,33 @@ export const sampleFetch: typeof fetch = async (input, init) => {
 api.setBaseUrl(location.origin);
 api.setToken("dev:reading-qa");
 resetAppLang("reading-qa", location.origin);
+const practice = fixtureOptions.get("recallPractice");
+if (practice === "before" || practice === "after") {
+  const owner = learnerKey();
+  const now = Date.now();
+  if (practice === "before") {
+    observe(owner, ["猫"], "reading", "again", now);
+  } else {
+    observe(owner, ["猫"], "reading", "good", now - 86_400_000);
+    observe(owner, ["猫"], "reading", "good", now);
+  }
+  fixture.showSidecar.title = "Synthetic · " + "海辺の散歩道".repeat(12);
+  fixture.items.push({
+    id: "recall-example",
+    lang: "ja",
+    episodeId: "reading:" + ID + ":1",
+    episodeTitle: "Practice book",
+    lineText: "猫。",
+    lineStartMs: 0,
+    lineEndMs: 1000,
+    focus: "猫",
+    meaning: "cat",
+    state: "bookmark",
+    kind: "bookmark",
+    bookmarked: true,
+    createdAtMs: now,
+  });
+}
 if (fixtureOptions.has("legacyPosition")) {
   positions.setUser("reading-qa");
   localStorage.setItem("savi.pos:" + showEpisodes[0].id, "6000");

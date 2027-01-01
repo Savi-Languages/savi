@@ -67,7 +67,11 @@ export function episodeContact(
       learnerKey(),
       [focus],
       channel,
-      rating.endsWith("again") ? "episodeMiss" : "episodeHit",
+      rating.endsWith("again")
+        ? "episodeMiss"
+        : rating.endsWith("hard")
+          ? "episodeHard"
+          : "episodeHit",
       at,
       id,
     );

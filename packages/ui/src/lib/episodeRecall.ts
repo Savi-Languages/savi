@@ -1,14 +1,19 @@
 import { readingDigest, readingEpisodeKey } from "./episodeReading";
 import type { LibraryEpisode } from "./driveLibrary";
 import { isSpokenCaption } from "./captionDialogue";
-import { matchesLanguage } from "./languageTag";
 import { api } from "./instances";
 import { evidenceReader, learnerKey } from "./localEvidence";
-import { passageWords } from "./vocabularyEvidence";
-import { estimateWord } from "./wordKnowledge";
+import {
+  estimateInRange,
+  freezeWords,
+  measureLine,
+  wordBaseline,
+  type FirstWords,
+  type Measurement,
+  type Mode,
+} from "./recallEstimates";
 import type { Sidecar } from "./types";
 
-export type Mode = "listening" | "reading";
 type Sample = { cue: number; listening: number | null; reading: number | null };
 type Mark = {
   slot: number;
@@ -19,33 +24,14 @@ type Mark = {
 };
 export type Snapshot = { marks: Mark[]; synced: boolean };
 
-export function estimateCue(
-  text: string,
-  mode: Mode,
-  now: number,
-  lang: string,
-) {
-  if (!matchesLanguage(lang, "ja")) return null;
-  const evidence = evidenceReader();
-  const scores = passageWords(text).map((word) => {
-    const facts = evidence(word);
-    const e = facts?.[mode];
-    if (!e || !(e.hit + e.miss > 0 || e.hint)) return null;
-    return estimateWord({ word, now, evidence: facts }, mode).probability;
-  });
-  // A changed set of measured words cannot support a comparison.
-  if (!scores.length || scores.some((s) => s === null)) return null;
-  return Math.round(
-    (10000 * scores.reduce<number>((s, x) => s + (x ?? 0), 0)) / scores.length,
-  );
-}
-
 export function firstView(
   s: Sidecar,
   seen: boolean,
   now: number,
   lang = s.lang,
+  capture?: Measurement[],
 ): Mark {
+  const evidence = evidenceReader();
   const choices = s.lines.flatMap((line, i) =>
     line.startMs >= 0 &&
     line.endMs > line.startMs &&
@@ -56,15 +42,22 @@ export function firstView(
   const count = Math.min(choices.length, 5);
   const samples = Array.from({ length: count }, (_, i) => {
     const cue = choices[Math.floor(((i + 0.5) * choices.length) / count)];
-    const value = (mode: Mode) =>
-      seen ? null : estimateCue(s.lines[cue].text, mode, now, lang);
-    return { cue, reading: value("reading"), listening: value("listening") };
+    const line = measureLine(s.lines[cue].text, now, lang, evidence);
+    capture?.push(line);
+    return {
+      cue,
+      reading: seen ? null : line.reading,
+      listening: seen ? null : line.listening,
+    };
   });
   return { slot: 0, at: now, anchor: now, samples, result: null };
 }
 
 function baselineId(base: Mark) {
-  return JSON.stringify([base.anchor, base.samples.map((s) => s.cue)]);
+  return JSON.stringify([
+    base.anchor,
+    base.samples.map((s) => [s.cue, s.listening, s.reading]),
+  ]);
 }
 
 export function nextAttempt(marks: Mark[]) {
@@ -103,8 +96,6 @@ export function recallKey(ep: LibraryEpisode, s: Sidecar) {
 }
 
 const syncing = new Map<string, Promise<Snapshot>>();
-const estimateInRange = (n: number | null) =>
-  n === null || (Number.isInteger(n) && n >= 0 && n <= 10000);
 
 // Keep an offline, append-only copy until the server returns its winners.
 // The server accepts no text or paths. Reconcile baseline before answers.
@@ -113,8 +104,10 @@ export function recallSession(
   key: string,
   first: Mark,
   size: number,
+  capture?: FirstWords,
 ) {
   const cache = JSON.stringify(["soak.recall.1", owner, key]);
+  const local = cache + ":words:1";
   const guard = () => {
     if (!owner || owner !== learnerKey()) throw Error("Account changed.");
   };
@@ -159,12 +152,25 @@ export function recallSession(
       throw Error("Check unavailable for this transcript.");
     return marks;
   };
+  function originalWords(base: Mark) {
+    guard();
+    return wordBaseline(local, baselineId(base), capture);
+  }
   function read() {
     guard();
     const raw = localStorage.getItem(cache);
     if (raw) return valid(JSON.parse(raw));
     const marks = valid([first]);
     localStorage.setItem(cache, JSON.stringify(marks));
+    // A later open or a sync replacement must never fill in missing scores.
+    try {
+      if (capture) {
+        const baseline = baselineId(first);
+        localStorage.setItem(local, JSON.stringify({ baseline, ...capture }));
+      } else localStorage.removeItem(local);
+    } catch {
+      // Keep the synchronized line results if the device is full.
+    }
     return marks;
   }
   function append(attemptId: string, result: boolean | null, at = Date.now()) {
@@ -217,7 +223,7 @@ export function recallSession(
     syncing.set(cache, request);
     return request;
   }
-  return { read, append, sync, owner, key };
+  return { read, append, sync, owner, key, originalWords };
 }
 export type RecallSession = ReturnType<typeof recallSession>;
 
@@ -228,13 +234,18 @@ export async function startRecall(
 ) {
   const owner = learnerKey();
   if (!owner || !s.lines.length) return;
-  const base = firstView(s, seen, Date.now(), ep.lang ?? s.lang);
+  const lines: Measurement[] = [];
+  const base = firstView(s, seen, Date.now(), ep.lang ?? s.lang, lines);
   if (!base.samples.length) return;
+  const key = await recallKey(ep, s);
+  const tokens = lines.map((line) => line.terms.map((t) => t.word));
+  const digest = await readingDigest([key, tokens]);
   const session = recallSession(
     owner,
-    await recallKey(ep, s),
+    key,
     base,
     s.lines.length,
+    freezeWords(lines, digest, seen),
   );
   session.read();
   return session;

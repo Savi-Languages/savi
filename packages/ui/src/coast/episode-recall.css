@@ -24,3 +24,23 @@ dialog.reading-dialog.coast-dialog[open]:has(.coast-recall)::backdrop {
 dialog.reading-dialog.coast-dialog[open]:has(.coast-recall) {
   animation: none;
 }
+.coast-recall > article {
+  min-width: 0;
+  display: grid;
+  gap: 8px;
+  padding: 0 14px;
+  border: 1px solid var(--coast-line);
+  border-radius: 16px;
+}
+.coast-recall > article > p[lang] {
+  margin: 4px 0;
+}
+.coast-recall > article mark[lang] {
+  color: var(--coast-focus);
+  background: var(--coast-wash);
+  font: inherit;
+  font-weight: 650;
+}
+.coast-recall > article .coast-sheet-row:last-child {
+  border-bottom: none;
+}

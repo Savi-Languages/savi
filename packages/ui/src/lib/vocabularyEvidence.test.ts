@@ -2,6 +2,7 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { api, queue } from "./instances";
+import { evidenceReader } from "./localEvidence";
 import {
   episodeContact,
   passageWords,
@@ -45,6 +46,24 @@ it("keeps only distinct eligible word surfaces", () => {
       { text: "。" },
     ]),
   ).toEqual(["山", "駅"]);
+});
+
+it("dates a positive check and retains the weak weight for hard", () => {
+  api.setToken("dev:recall");
+  vi.spyOn(queue, "enqueue").mockRejectedValue(Error("offline"));
+  const item = { lang: "ja", focus: "海辺", learningKind: "listening" };
+  const read = () => evidenceReader()("海辺")?.listening;
+  episodeContact("recall", item, "episode_good", "a", "listening", 10);
+  expect(read()?.lastHitAt).toBe(10);
+  expect(read()?.hint).toBe(0.4);
+  expect(read()?.test).toBe(0);
+  episodeContact("recall", item, "episode_hard", "b", "listening", 11);
+  expect(read()?.lastHitAt).toBeUndefined();
+  expect(read()?.hint).toBeCloseTo(0.8);
+  episodeContact("recall", item, "easy", "c", "listening", 12);
+  expect(read()?.lastHitAt).toBe(12);
+  episodeContact("recall", item, "again", "d", "listening", 13);
+  expect(read()?.lastHitAt).toBeUndefined();
 });
 
 it("a sentence grade only logs a contact for its focus", () => {

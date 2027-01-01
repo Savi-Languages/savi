@@ -196,6 +196,7 @@ export function createStudyDialogs({
       <EpisodeRecall
         key={attempt.key}
         session={attempt}
+        source={sidecar.title}
         lang={episodeLang ?? sidecar.lang}
         lines={sidecar.lines}
         play={playSentencePreview}

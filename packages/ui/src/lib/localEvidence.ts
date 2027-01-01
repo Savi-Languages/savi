@@ -47,6 +47,10 @@ function validWord(value: WordEvidence) {
       [e.at, e.hit, e.miss, e.sight, e.test].every(
         (n) => Number.isFinite(n) && n >= 0,
       ) &&
+      (e.lastHitAt === undefined ||
+        (Number.isSafeInteger(e.lastHitAt) &&
+          e.lastHitAt >= 0 &&
+          e.lastHitAt <= e.at)) &&
       Number.isFinite(e.hint) &&
       Math.abs(e.hint) <= 1.6 &&
       typeof e.last === "string",
