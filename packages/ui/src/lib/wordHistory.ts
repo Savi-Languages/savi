@@ -9,6 +9,14 @@ import { recordingSources } from "./recordingSources";
 import { nativeEpisodeDownloads } from "./episodeDownloads";
 import { daemonApi } from "./instances";
 import { downloadedCue } from "./downloadedCue";
+import {
+  nextSpeakingRecord,
+  recentExposure,
+  type SpeakingRecord,
+  type SpeakingWord,
+  type PracticeAction,
+  type SpeakingGoal,
+} from "./spokenPractice";
 
 const activities = {
   reading: "Read",
@@ -147,7 +155,11 @@ export function timeline(events: Evidence[]) {
     .reverse();
 }
 
-type Cached = { term: string; events: Evidence[] }[];
+type Cached = {
+  term: string;
+  events: Evidence[];
+  practice?: SpeakingRecord;
+}[];
 
 export function historyTime(value: unknown): value is number {
   return (
@@ -172,6 +184,7 @@ export function historyCache(cache: ReadingCache, scope: string, lang: string) {
     term: string,
     update: (old: Evidence[]) => Evidence[],
     remote?: number | null,
+    indexing = false,
   ) {
     return withReadingLock(key, async () => {
       let through = await cutoff(term);
@@ -196,7 +209,16 @@ export function historyCache(cache: ReadingCache, scope: string, lang: string) {
             ? { id, at, kind, direction, rating, itemId }
             : { id, at, kind, sense, meaning, direction, rating },
         );
-      if (events.length) rest.unshift({ term: term.trim(), events });
+      const previous = rows.find((row) => row.term === term.trim())?.practice;
+      const practice =
+        previous && previous.sourceAt > (through ?? 0) ? previous : undefined;
+      // While a timeline is indexing, an empty page is not a removal.
+      if (events.length || (indexing && practice))
+        rest.unshift({
+          term: term.trim(),
+          events,
+          ...(practice && { practice }),
+        });
       // Keep pre-upgrade and still-offline grades when a term leaves the cache.
       const retained = rest.slice(0, 24);
       let remaining = 512;
@@ -212,8 +234,77 @@ export function historyCache(cache: ReadingCache, scope: string, lang: string) {
       return events;
     });
   }
+  async function practiceWord(row: Cached[number], now: number) {
+    const through = await cutoff(row.term);
+    const seen = recentExposure(uniqueEvents(row.events), through, now);
+    if (!seen || !row.term.trim()) return;
+    const practice = row.practice;
+    return {
+      term: row.term,
+      seen,
+      ...(practice && practice.sourceAt > (through ?? 0) && { practice }),
+    };
+  }
   return {
     cutoff,
+    async hasSpeakingRecords() {
+      return (await read()).some((row) => !!row.practice);
+    },
+    clearSpeakingRecords(checkOwner: () => void) {
+      return withReadingLock(key, async () => {
+        checkOwner();
+        const rows = await read();
+        checkOwner();
+        await cache.put(
+          key,
+          rows.map((row) => {
+            if (!row.practice) return row;
+            const next = { ...row };
+            delete next.practice;
+            return next;
+          }),
+        );
+        checkOwner();
+      });
+    },
+    async practiceWords(now = Date.now()) {
+      const words: SpeakingWord[] = [];
+      for (const row of (await read()).slice(0, 24)) {
+        const word = await practiceWord(row, now);
+        if (word) words.push(word);
+      }
+      return words.sort((a, b) => b.seen - a.seen);
+    },
+    updatePractice(
+      selected: SpeakingWord,
+      goal: SpeakingGoal,
+      action: PracticeAction,
+      checkOwner: () => void,
+      now = Date.now(),
+    ): Promise<SpeakingWord> {
+      return withReadingLock(key, async () => {
+        checkOwner();
+        const rows = await read();
+        const row = rows.find((entry) => entry.term === selected.term);
+        const word = row && (await practiceWord(row, now));
+        if (
+          !row ||
+          !word ||
+          word.seen !== selected.seen ||
+          word.practice?.id !== selected.practice?.id
+        )
+          throw Error("The word changed. Reopen practice.");
+        const practice = nextSpeakingRecord(word, goal, action, now);
+        const replacement = { term: word.term, events: row.events, practice };
+        checkOwner();
+        await cache.put(
+          key,
+          rows.map((r) => (r === row ? replacement : r)),
+        );
+        checkOwner();
+        return { term: word.term, seen: word.seen, practice };
+      });
+    },
     async load(term: string) {
       const rows = await read();
       const through = await cutoff(term);
@@ -225,12 +316,18 @@ export function historyCache(cache: ReadingCache, scope: string, lang: string) {
     record(term: string, check: Evidence) {
       return write(term, (old) => [...old, check]);
     },
-    save(term: string, events?: Evidence[], clearedThrough?: number | null) {
+    save(
+      term: string,
+      events?: Evidence[],
+      clearedThrough?: number | null,
+      indexing = false,
+    ) {
       return write(
         term,
         (old) =>
           events ? [...events, ...old.filter((e) => e.kind === "check")] : [],
         clearedThrough,
+        indexing,
       );
     },
   };

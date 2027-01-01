@@ -66,7 +66,7 @@ export default function VocabularyTimeline({
           if (historyTime(clearedThrough))
             boundary = Math.max(boundary ?? 0, clearedThrough);
           const merged = await cache
-            .save(term, remote, boundary)
+            .save(term, remote, boundary, response.indexing === true)
             .catch(() => [
               ...(previous ?? []).filter((e) => e.kind === "check"),
               ...remote,

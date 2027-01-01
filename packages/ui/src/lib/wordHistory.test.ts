@@ -34,6 +34,163 @@ const item = {
 } as WatchReviewItem;
 
 describe("word history", () => {
+  function localWords() {
+    const data = new Map<string, unknown>();
+    const store = {
+      get: async (key: string) => data.get(key),
+      put: async (key: string, row: unknown) => data.set(key, row),
+    } as unknown as ReadingCache;
+    return {
+      data,
+      open: (scope = "a", lang = "ja") => historyCache(store, scope, lang),
+    };
+  }
+  const day = 86_400_000;
+  const now = 100 * day;
+  const heard = { id: "one", kind: "listening", at: now - day } as const;
+  it("offers only recent local encounters in this language", async () => {
+    const { open } = localWords();
+    const cache = open();
+    await cache.save("雨", [heard]);
+    await cache.save("茶", [{ ...heard, kind: "reading", at: now }]);
+    await cache.save("駅", [{ ...heard, kind: "lookup", at: now - 30 * day }]);
+    await cache.save("future", [{ ...heard, at: now + 1 }]);
+    await cache.save("old", [{ ...heard, at: now - 30 * day - 1 }]);
+    for (const kind of ["echo", "reply", "rating"] as const)
+      await cache.save(kind, [{ ...heard, kind }]);
+    expect((await cache.practiceWords(now)).map((w) => w.term)).toEqual([
+      "茶",
+      "雨",
+      "駅",
+    ]);
+    expect(await open("b").practiceWords(now)).toEqual([]);
+    expect(await open("a", "es").practiceWords(now)).toEqual([]);
+  });
+
+  it("keeps local speaking separate through sync and clear", async () => {
+    const { open, data } = localWords();
+    const cache = open();
+    await cache.save("雨", [heard]);
+    const [word] = await cache.practiceWords(now);
+    const record = () =>
+      cache.updatePractice(word, "plan", "prompted", () => {}, now);
+    const first = await record();
+    expect(first.practice).toMatchObject({ prompted: 1, independent: 0 });
+    await expect(record()).rejects.toThrow();
+    await cache.save("雨", [heard]);
+    expect(await open().practiceWords(now)).toEqual([first]);
+    expect(await open().load("雨")).toEqual([heard]);
+    const later = now + day;
+    const started = await cache.updatePractice(
+      first,
+      "plan",
+      "start",
+      () => {},
+      later,
+    );
+    expect(started.practice).toMatchObject({ prompted: 1, independent: 0 });
+    const done = await cache.updatePractice(
+      started,
+      "plan",
+      "independent",
+      () => {},
+      later,
+    );
+    expect(done.practice).toMatchObject({ prompted: 1, independent: 1 });
+    expect(await open().load("雨")).toEqual([heard]);
+    await cache.save("雨", [], later);
+    expect(await cache.practiceWords(later)).toEqual([]);
+    await expect(
+      cache.updatePractice(done, "plan", "prompted", () => {}, later),
+    ).rejects.toThrow();
+    expect(JSON.stringify([...data.values()])).not.toContain("independent");
+  });
+
+  it("rejects stale, cross-account and premature practice saves", async () => {
+    const { open } = localWords();
+    const cache = open();
+    await cache.save("雨", [heard]);
+    const [word] = await cache.practiceWords(now);
+    const changed = () => {
+      throw Error("Account changed");
+    };
+    await expect(
+      cache.updatePractice(word, "help", "prompted", changed, now),
+    ).rejects.toThrow("Account changed");
+    await expect(
+      cache.updatePractice(word, "help", "independent", () => {}, now),
+    ).rejects.toThrow();
+    const first = await cache.updatePractice(
+      word,
+      "help",
+      "prompted",
+      () => {},
+      now,
+    );
+    await expect(
+      cache.updatePractice(first, "help", "start", () => {}, now + day - 1),
+    ).rejects.toThrow();
+    await cache.updatePractice(first, "help", "forget", () => {}, now);
+    expect(await open().practiceWords(now)).toEqual([word]);
+    expect(await cache.load("雨")).toEqual([heard]);
+  });
+
+  it("requires the original goal and exposure for unaided use", async () => {
+    const cache = localWords().open();
+    await cache.save("雨", [heard]);
+    const [item] = await cache.practiceWords(now);
+    const first = await cache.updatePractice(
+      item,
+      "plan",
+      "prompted",
+      () => {},
+      now,
+    );
+    const pending = await cache.updatePractice(
+      first,
+      "plan",
+      "start",
+      () => {},
+      now + day,
+    );
+    await expect(
+      cache.updatePractice(pending, "help", "independent", () => {}, now + day),
+    ).rejects.toThrow();
+    await cache.save("雨", [{ ...heard, at: now + day + 1, kind: "lookup" }]);
+    const [newer] = await cache.practiceWords(now + day + 1);
+    await expect(
+      cache.updatePractice(
+        newer,
+        "plan",
+        "independent",
+        () => {},
+        now + day + 1,
+      ),
+    ).rejects.toThrow();
+  });
+
+  it("keeps self-checks during indexing until eviction", async () => {
+    const cache = localWords().open();
+    await cache.save("雨", [heard]);
+    const [item] = await cache.practiceWords(now);
+    const first = await cache.updatePractice(
+      item,
+      "plan",
+      "prompted",
+      () => {},
+      now,
+    );
+    await cache.save("雨", [], null, true);
+    expect(await cache.practiceWords(now)).toEqual([]);
+    await cache.save("雨", [heard]);
+    expect(await cache.practiceWords(now)).toEqual([first]);
+    for (let i = 0; i < 24; i++) await cache.save(String(i), [heard]);
+    await cache.save("雨", [heard]);
+    expect(
+      (await cache.practiceWords(now)).find((w) => w.term === "雨"),
+    ).toEqual(item);
+  });
+
   it("keeps only newer checks after a clear and stale sync", async () => {
     const data = new Map();
     const store = {

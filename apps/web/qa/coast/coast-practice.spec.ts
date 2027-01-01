@@ -187,6 +187,81 @@ test("a private spoken reply supports replay or a typed fallback", async ({
   expect(sent).toEqual([]);
 });
 
+test("offline replies separate a hint from next-day recall", async ({
+  page,
+}, info) => {
+  const at = Date.UTC(2026, 6, 20, 9);
+  await page.clock.setFixedTime(at);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "mediaDevices", {
+      value: {
+        getUserMedia: async () => {
+          throw new DOMException("Denied", "NotAllowedError");
+        },
+      },
+    });
+  });
+  await page.goto(
+    "/qa/reading.html?shows&library&coastHome&practice&slowAudio&plan",
+  );
+  await openPractice(page);
+  const app = page.locator(".coast-practice");
+  const act = async (name: string) =>
+    app.getByRole("button", { name, exact: true }).press("Enter");
+  const enter = () =>
+    app.getByRole("button", { name: /Two-turn practice/ }).press("Enter");
+  await enter();
+  await app.getByLabel("Recent words").selectOption("同じ言葉");
+  const sent: string[] = [];
+  page.on("request", (request) => {
+    if (["POST", "PUT", "PATCH", "DELETE"].includes(request.method()))
+      sent.push(new URL(request.url()).pathname);
+  });
+  await page.context().setOffline(true);
+  await act("Start conversation");
+  await expect(app).toContainText("同じ言葉");
+  await act("Record reply");
+  await expect(app).toContainText("Microphone unavailable");
+  await act("More challenge");
+  await act("I replied aloud");
+  await expect(app).toContainText("Give two options");
+  await act("I replied aloud");
+  await act("Save prompted use");
+  await expect(app).toContainText("Prompted 1 · Unaided 0");
+  await act("Back to Practice");
+  await page.clock.setFixedTime(at + 86_400_000);
+  await enter();
+  await act("Try a new scene");
+  await expect(app).toContainText("A visitor");
+  await expect(app).not.toContainText("同じ言葉");
+  await act("I replied aloud");
+  await expect(app).not.toContainText("同じ言葉");
+  await act("I replied aloud");
+  await act("Save unaided use");
+  await expect(app).toContainText("Prompted 1 · Unaided 1");
+  await act("Back to Practice");
+  await enter();
+  await app.getByLabel("Word to practice").fill("もう一度".repeat(18));
+  await act("Start conversation");
+  for (const theme of ["light", "dark"]) {
+    await page.evaluate((v) => {
+      document.documentElement.dataset.coast = v;
+    }, theme);
+    await app.getByRole("heading", { level: 1 }).scrollIntoViewIfNeeded();
+    expect(
+      await app.evaluate((el) => el.scrollWidth - el.clientWidth),
+    ).toBeLessThanOrEqual(1);
+    await page.screenshot({
+      path: info.outputPath("conversation-" + theme + ".png"),
+      animations: "disabled",
+    });
+  }
+  await act("Skip this scene");
+  await expect(app).toContainText("No use recorded.");
+  expect(sent).toEqual([]);
+});
+
 test("Practice playback, search, feedback and consent", async ({ page: p }) => {
   // The daemon adds the capture ID to its media URL, so use the local
   // HTTP clip. A blob URL with an appended query cannot be played.

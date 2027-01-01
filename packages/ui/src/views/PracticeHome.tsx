@@ -55,6 +55,13 @@ export default function PracticeHome({
         </button>
       ))}
       <h2>Conversation</h2>
+      <button className="practice-item" onClick={() => change("conversation")}>
+        <Icon name="speech" />
+        <span>
+          Two-turn practice
+          <small>Try a recent word aloud, even offline.</small>
+        </span>
+      </button>
       <div className="practice-conversation">
         <div className="practice-art town" />
         <h2>Situation practice</h2>

@@ -167,6 +167,33 @@ it("never autoplays another recording after the original ends", async () => {
   expect((select as HTMLSelectElement).value).toBe("recording");
 });
 
+it("can rehearse two turns without a recording or cached words", async () => {
+  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+  vi.mocked(immersionLibrary).mockResolvedValueOnce({
+    episodes: [],
+    warnings: [],
+  });
+  render(createElement(ImmersionStudio, { onBack: () => {} }));
+  fireEvent.click(screen.getByRole("button", { name: /Two-turn practice/ }));
+  fireEvent.change(await screen.findByLabelText("Word to practice"), {
+    target: { value: "駅" },
+  });
+  fireEvent.change(screen.getByLabelText("Conversation goal"), {
+    target: { value: "help" },
+  });
+  const click = (name: string) =>
+    fireEvent.click(screen.getByRole("button", { name }));
+  click("Start conversation");
+  expect(screen.getByText(/train station/i)).toBeTruthy();
+  click("More challenge");
+  click("I replied aloud");
+  expect(screen.getByText(/alternative/i)).toBeTruthy();
+  click("I replied aloud");
+  expect(screen.getByText(/personal practice only/i)).toBeTruthy();
+  expect(screen.queryByText("Save prompted use")).toBeNull();
+  expect(mocks.request).not.toHaveBeenCalled();
+});
+
 it("keeps the dialogue and recording selection when audio fails", async () => {
   vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
   vi.mocked(resolveAudioUrl).mockRejectedValueOnce(Error("Clip unavailable"));

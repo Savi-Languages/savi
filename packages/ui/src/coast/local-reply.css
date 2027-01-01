@@ -1,9 +1,15 @@
 .coast-reply {
   display: grid;
+  min-width: 0;
+  overflow-wrap: anywhere;
   gap: 10px;
   padding: 14px;
   background: var(--coast-soft);
   border-radius: 16px;
+}
+.coast-practice > h2,
+.coast-practice > p {
+  overflow-wrap: anywhere;
 }
 .coast-reply audio {
   max-width: 100%;

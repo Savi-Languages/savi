@@ -279,7 +279,10 @@ void repository
         await repository.open(row.document.id);
       }
     }
-    if (fixtureOptions.has("assistantPilot") && fixtureOptions.has("plan")) {
+    if (
+      fixtureOptions.has("plan") &&
+      (fixtureOptions.has("assistantPilot") || fixtureOptions.has("practice"))
+    ) {
       const { historyCache } = await import("@ui/lib/wordHistory");
       const history = historyCache(repository.cache, repository.scope, "ja");
       const now = Date.now();

@@ -10,9 +10,11 @@ import "../coast/local-reply.css";
 export default function LocalReply({
   pause,
   original,
+  conversation = false,
 }: {
-  pause: () => void;
+  pause?: () => void;
   original?: OriginalLine | null;
+  conversation?: boolean;
 }) {
   const [status, show] = useState<
     "ready" | "waiting" | "recording" | "stopping" | "skipped"
@@ -83,7 +85,7 @@ export default function LocalReply({
   }
   async function begin() {
     discard();
-    pause();
+    pause?.();
     const id = ticket.current;
     show("waiting");
     try {
@@ -112,7 +114,11 @@ export default function LocalReply({
     } catch {
       if (id !== ticket.current) return;
       show("ready");
-      fail("Microphone unavailable. You can type or skip.");
+      fail(
+        conversation
+          ? "Microphone unavailable. Say your reply without recording."
+          : "Microphone unavailable. You can type or skip.",
+      );
     }
   }
   return (
@@ -123,8 +129,12 @@ export default function LocalReply({
       ) : (
         <>
           <p>
-            Record up to 30 seconds to hear yourself. Audio stays in memory and
-            is discarded when you leave. Feedback uses typed text only.
+            {conversation
+              ? "Recording is optional. Each take lasts up to 30 seconds and " +
+                "stays in memory until you leave this turn."
+              : "Record up to 30 seconds to hear yourself. Audio stays in " +
+                "memory and is discarded when you leave. Feedback uses " +
+                "typed text only."}
           </p>
           {status === "waiting" && (
             <p role="status">Waiting for microphone access…</p>
@@ -181,7 +191,9 @@ export default function LocalReply({
             {(clip || status !== "ready") && (
               <button onClick={() => discard()}>Discard</button>
             )}
-            <button onClick={() => discard(true)}>Skip speaking</button>
+            <button onClick={() => discard(true)}>
+              {conversation ? "Skip recording" : "Skip speaking"}
+            </button>
           </div>
         </>
       )}

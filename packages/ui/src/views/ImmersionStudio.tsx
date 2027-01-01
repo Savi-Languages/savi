@@ -8,6 +8,7 @@ import {
 } from "./immersion/PracticeControls";
 import { useImmersionStudio } from "./immersion/useImmersionStudio";
 import SavedPracticeLines from "./immersion/SavedPracticeLines";
+import TwoTurnPractice from "./immersion/TwoTurnPractice";
 import {
   PracticeGuidance,
   SearchPracticePrompt,
@@ -96,12 +97,15 @@ function Practice({ onBack }: { onBack: () => void }) {
     searched,
     model,
   } = coach;
+  const conversation = tab === "conversation" || tab === "rehearse";
   const titles: Record<string, string> = {
     home: "Practice",
     listen: "Listen to a moment",
     discover: "Connected viewing",
     search: "How did they say it?",
     speak: "Try a reply",
+    conversation: "Two-turn practice",
+    rehearse: "Two-turn practice",
   };
   const autoplay = (
     <label className="subtitle-pref practice-autoplay">
@@ -171,7 +175,13 @@ function Practice({ onBack }: { onBack: () => void }) {
       {libraryWarning && <p role="status">{libraryWarning}</p>}
       {notice && <p role="status">{notice}</p>}
       {tab === "home" && <PracticeHome episode={episode} change={switchTab} />}
-      {tab !== "home" && (
+      {conversation && (
+        <TwoTurnPractice
+          lang={lang}
+          line={tab === "rehearse" ? line?.text : undefined}
+        />
+      )}
+      {tab !== "home" && !conversation && (
         <>
           {" "}
           {loading ? (
@@ -489,6 +499,23 @@ function Practice({ onBack }: { onBack: () => void }) {
                   scopeCount={scopeCount}
                   answer={answer}
                 />
+              )}
+              {tab === "speak" && line && (
+                <button
+                  className="practice-item"
+                  disabled={busy || !!response.trim()}
+                  onClick={() => switchTab("rehearse")}
+                >
+                  <Icon name="speech" />
+                  <span>
+                    Try two turns
+                    <small>
+                      {response.trim()
+                        ? "Clear your written draft first."
+                        : "Leave this take and use a word in conversation."}
+                    </small>
+                  </span>
+                </button>
               )}
               {answer && (
                 <PracticeGuidance
