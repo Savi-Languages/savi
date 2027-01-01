@@ -9,6 +9,7 @@ import { SheetAction } from "./SheetAction";
 interface Write {
   payload: ReviewRatePayload;
   owner: string;
+  scope: string;
   ts: number;
 }
 const listeners = new Set<() => void>();
@@ -30,7 +31,12 @@ export async function storeRating(write: Write) {
   if (saving.has(id)) return;
   saving.add(id);
   try {
-    await queue.enqueue("review", payload, { owner, id, ts });
+    await queue.enqueue("review", payload, {
+      owner,
+      scope: write.scope,
+      id,
+      ts,
+    });
   } catch {
     if (!failed.includes(write)) publish([...failed, write]);
     return;
@@ -43,7 +49,7 @@ export async function storeRating(write: Write) {
 export default function RatingRecovery({ end }: { end(): void }) {
   const owner = optionalAccountSubject(api.token);
   const item = useSyncExternalStore(subscribe, () => failed).find(
-    (w) => w.owner === owner,
+    (w) => w.owner === owner && w.scope === queue.currentScope(),
   );
   const [later, defer] = useState<Write>();
   const [busy, lock] = useState(false);
@@ -67,7 +73,12 @@ export default function RatingRecovery({ end }: { end(): void }) {
     end();
   };
   const retry = async () => {
-    if (busy || item.owner !== optionalAccountSubject(api.token)) return;
+    if (
+      busy ||
+      item.owner !== optionalAccountSubject(api.token) ||
+      item.scope !== queue.currentScope()
+    )
+      return;
     lock(true);
     await storeRating(item);
     if (failed.includes(item))

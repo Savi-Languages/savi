@@ -31,6 +31,7 @@ import SceneDebrief from "../../../packages/ui/src/views/chat/SceneDebrief";
 import type { SceneState } from "../../../packages/ui/src/lib/chat/types";
 import { configureHostAudio } from "../../../packages/ui/src/lib/audioSource";
 import { createReviewQaFixture } from "./reviewFixture";
+import { offlineReviewFixture } from "./offlineReviewFixture";
 import type { ReviewQaRequest } from "./reviewRequests";
 import { serveReviewSettings } from "./serveReviewSettings";
 import { serveReviewEpisodeMedia } from "./serveReviewEpisodeMedia";
@@ -111,8 +112,10 @@ api.setToken(pipelineQa ? "dev:review-qa" : qaSession);
 daemonApi.setAccountToken(qaSession);
 // The fixture bypasses AuthGate, which selects the signed-in storage scope.
 positions.setUser(pipelineQa ? "review-qa" : "qa-account");
-api.setFetchFn(sampleFetch);
-daemonApi.setFetchFn(sampleFetch);
+const offlineCards = new URLSearchParams(location.search).has("offlineCards");
+const client = offlineCards ? offlineReviewFixture(sampleFetch) : sampleFetch;
+api.setFetchFn(client);
+daemonApi.setFetchFn(client);
 const playerAudioUrl = new URL(
   "../../mobile/public/qa-audio.m4a",
   import.meta.url,
@@ -363,7 +366,11 @@ if (surface === "takes") {
   );
 }
 createRoot(document.getElementById("root")!).render(
-  surface === "consent" ? (
+  offlineCards ? (
+    <div className="screen">
+      <ReviewPage />
+    </div>
+  ) : surface === "consent" ? (
     <ConsentScreen onDecline={() => {}} />
   ) : surface === "current-audio" ||
     surface === "continuous-audio" ||

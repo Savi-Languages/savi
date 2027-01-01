@@ -1,6 +1,7 @@
 import { useReviewKeyboard } from "./review/useReviewKeyboard";
 import { useReviewAudio, useReviewAudioState } from "./review/useReviewAudio";
 import { useReviewSetup } from "./review/useReviewSetup";
+import { ReadyReviewSet } from "./review/OfflineReviewSet";
 import { useReviewRatings } from "./review/useReviewRatings";
 import PreferenceSwitch from "./PreferenceSwitch";
 import RatingRecovery from "./RatingRecovery";
@@ -127,6 +128,7 @@ export default function ReviewView({
     playing: () => false,
   });
   const {
+    online,
     phase,
     setPhase,
     mode,
@@ -247,7 +249,8 @@ export default function ReviewView({
     [presentedFor, playLine],
   );
 
-  const canSpeak = voices !== "missing" && speechAvailable();
+  const canSpeak =
+    !session?.offline && voices !== "missing" && speechAvailable();
   useReviewKeyboard({
     phase,
     reveal,
@@ -266,6 +269,16 @@ export default function ReviewView({
     setPhase({ name: "setup" });
   };
   const Container = embedded ? "div" : "main";
+  const savedSet = (
+    <ReadyReviewSet
+      key={lang}
+      lang={lang}
+      start={(session) => {
+        forecast.current = undefined;
+        setPhase({ name: "review", session });
+      }}
+    />
+  );
   return (
     <Container className={embedded ? "flashcard-view" : "screen"}>
       <RatingRecovery end={exitSession} />
@@ -285,13 +298,25 @@ export default function ReviewView({
       )}
 
       {phase.name === "setup" &&
+        online &&
         voices === "missing" &&
         speechAvailable() &&
         dismissedVoice !== lang && (
           <MissingVoiceNotice lang={lang} close={() => dismissVoice(lang)} />
         )}
-      {phase.name === "setup" && (
+      {phase.name === "setup" && !online && (
+        <section className="review-home">
+          <PageHeader title="Offline review" onBack={onBack} />
+          {savedSet}
+          <p className="review-mode-hint">
+            To prepare another set, start a review while connected. Open Card
+            display before your first rating and save the set here.
+          </p>
+        </section>
+      )}
+      {phase.name === "setup" && online && (
         <ReviewHome
+          savedSet={savedSet}
           cardPreferences={(close) => (
             <CardPreferences
               close={close}
@@ -419,6 +444,7 @@ export default function ReviewView({
 
       {phase.name === "review" && !isDone(phase.session) && (
         <CardStage
+          checkOwner={checkOwner}
           display={display}
           updateDisplay={updateDisplay}
           onExit={exitSession}

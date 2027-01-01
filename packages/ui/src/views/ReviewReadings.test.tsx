@@ -52,7 +52,7 @@ const item = {
 } as WatchReviewItem;
 const display = { ...readCardDisplay(), kanji: false, screenshot: false };
 
-function mixed(revealed: boolean) {
+function mixed(revealed: boolean, offline = false) {
   const session = startSession([
     {
       lemma: item.focus,
@@ -75,21 +75,25 @@ function mixed(revealed: boolean) {
       updateDisplay={vi.fn()}
       onExit={vi.fn()}
       resolving={false}
-      session={{ ...session, flipped: revealed }}
+      session={{ ...session, flipped: revealed, offline }}
       lang="ja"
-      presented={{
-        context: { surface: item.focus, atMs: 0 },
-        line: {
-          text: line,
-          startMs: 0,
-          endMs: 3000,
-          episode: {
-            id: item.episodeId,
-            title: item.episodeTitle,
-            lang: "ja",
-          },
-        } as ResolvedLine,
-      }}
+      presented={
+        offline
+          ? { context: null, line: null }
+          : {
+              context: { surface: item.focus, atMs: 0 },
+              line: {
+                text: line,
+                startMs: 0,
+                endMs: 3000,
+                episode: {
+                  id: item.episodeId,
+                  title: item.episodeTitle,
+                  lang: "ja",
+                },
+              } as ResolvedLine,
+            }
+      }
       onPlayWord={vi.fn()}
       onPlayLine={vi.fn()}
       loadingLine={null}
@@ -158,6 +162,15 @@ function setup() {
 afterEach(() => {
   cleanup();
   vi.resetAllMocks();
+});
+
+it("reveals a saved set without requesting hosted card details", () => {
+  setup();
+  render(mixed(true, true));
+  const stage = document.querySelector(".coast-studio")!.shadowRoot!;
+  expect(stage.textContent).toContain("tomorrow");
+  expect(mock.fetch).not.toHaveBeenCalled();
+  expect(mock.load).not.toHaveBeenCalled();
 });
 
 it.each([

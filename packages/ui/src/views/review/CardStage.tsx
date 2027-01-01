@@ -21,6 +21,7 @@ import {
 import type { ResolvedLine } from "../../lib/encounterLine";
 import { EncounterLine, ReplayButton } from "./EncounterLine";
 import { useCardStudyDetails } from "./useCardStudyDetails";
+import { SaveReviewSet } from "./OfflineReviewSet";
 import type { Presented } from "./reviewSession";
 
 /**
@@ -71,6 +72,7 @@ export function isTypingTarget(target: EventTarget | null): boolean {
 }
 
 export function CardStage({
+  checkOwner,
   display,
   updateDisplay,
   onExit,
@@ -90,6 +92,7 @@ export function CardStage({
   onRate,
   onUndo,
 }: {
+  checkOwner?: () => void;
   display: CardDisplay;
   updateDisplay(next: CardDisplay): void;
   onExit(): void;
@@ -124,7 +127,7 @@ export function CardStage({
   const [panel, setPanel] = useState("");
   const { item, detail } = useCardStudyDetails(
     card,
-    session.flipped,
+    session.flipped && !session.offline,
     lang,
     presented.line,
     display,
@@ -182,7 +185,7 @@ export function CardStage({
           if (cmd === "undoRating") onUndo();
           if (cmd === "go:cardDetails") setPanel("details");
           if (cmd === "go:cardSettings") setPanel("settings");
-          if (cmd === "clip:w17") onPlayWord(card.lemma);
+          if (cmd === "clip:w17" && canSpeak) onPlayWord(card.lemma);
         }}
       >
         <Answer
@@ -368,7 +371,16 @@ export function CardStage({
           close={() => setPanel("")}
           value={display}
           onChange={updateDisplay}
-        />
+        >
+          {checkOwner && (
+            <SaveReviewSet
+              lang={lang}
+              session={session}
+              checkOwner={checkOwner}
+              exit={onExit}
+            />
+          )}
+        </CardPreferences>
       )}
       {session.flipped && (
         <ReviewDetailsSheet

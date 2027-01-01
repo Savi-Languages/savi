@@ -1,7 +1,7 @@
 import type { Dispatch, RefObject, SetStateAction } from "react";
 import { storeRating } from "../RatingRecovery";
 import { useCallback, useEffect, useRef } from "react";
-import { api } from "../../lib/instances";
+import { api, queue } from "../../lib/instances";
 import { guardAccount, optionalAccountSubject } from "../../lib/accountSubject";
 import { learnerKey, observe } from "../../lib/localEvidence";
 import { reviewForecast } from "../../lib/reviewForecast";
@@ -40,6 +40,7 @@ export function useReviewRatings({
   const pendingRef = useRef<{
     payload: ReviewRatePayload;
     owner: string;
+    scope: string;
     score?: () => void;
   } | null>(null);
 
@@ -50,6 +51,7 @@ export function useReviewRatings({
     const review = pending.payload.review;
     if (
       review.lang === "ja" &&
+      pending.scope === queue.currentScope() &&
       pending.owner === optionalAccountSubject(api.token)
     ) {
       pending.score?.();
@@ -99,7 +101,8 @@ export function useReviewRatings({
       if (!rated) return;
       flushPending();
       const owner = optionalAccountSubject(api.token);
-      if (!owner) {
+      const scope = queue.currentScope();
+      if (!owner || !scope) {
         setPhase({ name: "error", message: "Sign in to save your rating." });
         return;
       }
@@ -116,7 +119,7 @@ export function useReviewRatings({
         card && record && session.slot === 0 && viewOrdinal(session) === 0
           ? () => record.commit(card, rating)
           : undefined;
-      pendingRef.current = { owner, payload, score };
+      pendingRef.current = { owner, scope, payload, score };
       if (state.pos !== session.pos) cancelAudio();
       setPhase({
         name: "review",

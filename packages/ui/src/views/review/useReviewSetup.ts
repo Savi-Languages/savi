@@ -32,6 +32,17 @@ import {
 } from "./reviewSession";
 
 export function useReviewSetup(lang: string) {
+  const [online, setOnline] = useState(() => navigator.onLine !== false);
+  useEffect(() => {
+    const check = () => setOnline(navigator.onLine !== false);
+    window.addEventListener("online", check);
+    window.addEventListener("offline", check);
+    check();
+    return () => {
+      window.removeEventListener("online", check);
+      window.removeEventListener("offline", check);
+    };
+  }, []);
   const [phase, setPhase] = useState<Phase>({ name: "setup" });
   const initial = () => {
     try {
@@ -64,6 +75,7 @@ export function useReviewSetup(lang: string) {
   );
 
   useEffect(() => {
+    if (!online) return;
     let cancelled = false;
     const check = guardAccount(api);
     // Keep the space reserved while roaming preferences arrive. A stalled
@@ -118,7 +130,7 @@ export function useReviewSetup(lang: string) {
       unsubscribe();
       clearTimeout(timer);
     };
-  }, []);
+  }, [online]);
 
   const start = useCallback(() => {
     if (size === undefined) return;
@@ -188,6 +200,7 @@ export function useReviewSetup(lang: string) {
   }
 
   return {
+    online,
     phase,
     setPhase,
     mode,

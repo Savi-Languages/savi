@@ -23,7 +23,7 @@ export default function ReviewPage() {
   const host = api.baseUrl;
   const scope = JSON.stringify([host, accountScope(api.token), lang]);
   useEffect(() => {
-    if (open || !host || !api.token) return;
+    if (open || !host || !api.token || navigator.onLine === false) return;
     downloadFor.current = undefined;
     const controller = new AbortController();
     // HEAD checks route support without downloading a single episode or card.

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import {
   cardSections,
   frontAudioEnabled,
@@ -58,12 +58,14 @@ function AudioPreference({
 }
 
 export default function CardPreferences({
+  children,
   value,
   onChange,
   close,
   title = "Card display",
   episode = false,
 }: {
+  children?: ReactNode;
   title?: string;
   episode?: boolean;
   value: CardDisplay;
@@ -94,6 +96,7 @@ export default function CardPreferences({
       }
     >
       <div className="reader-study-prefs card-preferences">
+        {children}
         <h3>Question</h3>
         <AudioPreference
           label={episode ? "Play button before the answer" : "Word audio"}

@@ -56,6 +56,8 @@ export interface Presentation {
  *  `pos === queue.length` ⇒ finished. */
 export interface SessionState {
   cards: ReviewCard[];
+  /** A saved text set never requests source audio or hosted enrichment. */
+  offline?: boolean;
   queue: Presentation[];
   pos: number;
   /** Which entry of the current presentation's `senses` is focused. */

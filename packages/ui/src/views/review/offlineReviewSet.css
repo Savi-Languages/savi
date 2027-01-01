@@ -1,0 +1,41 @@
+.offline-set {
+  display: grid;
+  gap: 8px;
+  padding: 16px;
+  border: 1px solid var(--coast-line);
+  border-radius: 16px;
+  color: var(--coast-ink);
+  background: var(--coast-soft);
+  margin-block: 16px;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+.offline-set p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--coast-muted);
+}
+.offline-set > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.offline-set button {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  min-height: 46px;
+  border-radius: 12px;
+  border: 1px solid var(--coast-line);
+  color: var(--coast-focus);
+  background: var(--coast-canvas);
+  font-weight: 600;
+  white-space: normal;
+  cursor: pointer;
+}
+.offline-set button:disabled {
+  opacity: 0.65;
+}

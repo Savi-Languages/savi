@@ -15,6 +15,7 @@ import ReadingDialog from "./ReadingDialog";
 import "../coast/review-home.css";
 
 export default function ReviewHome({
+  savedSet,
   children,
   cardPreferences,
   start,
@@ -27,6 +28,7 @@ export default function ReviewHome({
   mode,
   back,
 }: {
+  savedSet?: ReactNode;
   children: ReactNode;
   cardPreferences?: (close: () => void) => ReactNode;
   start: () => void;
@@ -147,6 +149,7 @@ export default function ReviewHome({
           Start review <Glyph name="Next" />
         </button>
       </div>
+      {savedSet}
       {episodes && (
         <>
           <header>

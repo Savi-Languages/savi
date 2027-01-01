@@ -62,6 +62,30 @@ export class IndexedReadingCache implements ReadingCache {
   put<T>(key: string, value: T): Promise<void> {
     return this.putMany([[key, value]]);
   }
+  /** Fail instead of replacing a value saved concurrently in another tab. */
+  add<T>(key: string, value: T, active = () => true): Promise<void> {
+    return this.write((store) => {
+      if (!active()) throw Error("Save cancelled.");
+      store.add(value, key);
+    }, "Could not add this item to device storage.");
+  }
+  /** The check and deletion share a transaction across all open windows. */
+  async takeIf<T>(
+    key: string,
+    matches: (value: T) => boolean,
+  ): Promise<T | undefined> {
+    let value: T | undefined;
+    await this.write((store) => {
+      const request = store.get(key);
+      request.onsuccess = () => {
+        if (request.result !== undefined && matches(request.result)) {
+          value = request.result;
+          store.delete(key);
+        }
+      };
+    }, "Could not open the item from device storage.");
+    return value;
+  }
   putMany(entries: ReadonlyArray<readonly [string, unknown]>) {
     return this.write((store) => {
       for (const [key, value] of entries) store.put(value, key);

@@ -123,6 +123,9 @@ export const episodeCache = new EpisodeCache({
  * Routes markKnown → cloud, heard/flag → daemon.
  */
 export function drainSoon(): void {
+  // Both the periodic retry and per-grade writes reach this entry point.
+  // Resume on the existing online listener, leaving pending events intact.
+  if (typeof navigator !== "undefined" && navigator.onLine === false) return;
   void import("./reviewRetirement")
     .then((module) => module.drainVocabularyRetirements())
     .catch(() => {
