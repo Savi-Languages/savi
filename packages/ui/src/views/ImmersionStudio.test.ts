@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("../lib/appLang", () => ({ useAppLang: () => "ja" }));
 vi.mock("../lib/instances", () => ({
+  daemonApi: { hasBaseUrl: false },
   api: {
     get baseUrl() {
       return mocks.server;
@@ -70,6 +71,8 @@ vi.mock("../lib/watchReview", async (original) => ({
   watchReviewRequest: mocks.request,
 }));
 import ImmersionStudio from "./ImmersionStudio";
+import { studyProgress } from "../lib/studyProgress";
+import type { WatchReviewItem } from "../lib/watchReview";
 import { resolveAudioUrl, resolveSidecar } from "../lib/audioSource";
 import { api } from "../lib/instances";
 import { immersionLibrary } from "../lib/immersion";
@@ -78,6 +81,92 @@ afterEach(() => {
   mocks.server = "local:" + crypto.randomUUID();
   vi.clearAllMocks();
 });
+it("practices only the saved line at its edited recording time", async () => {
+  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+  const play = vi
+    .spyOn(HTMLMediaElement.prototype, "play")
+    .mockResolvedValue(undefined);
+  const saved = {
+    id: "saved",
+    lang: "ja",
+    episodeId: "recording",
+    focus: "",
+    lineText: "先に行って",
+    lineStartMs: 3100,
+    bookmarked: true,
+  } as WatchReviewItem;
+  const store = studyProgress();
+  store.confirm(saved);
+  store.confirm({ ...saved, id: "duplicate", focus: "先" });
+  for (const variant of [
+    { lineText: "Replaced" },
+    { textTiming: "untimed" as const },
+    { lang: "de" },
+    { episodeId: "elsewhere" },
+    { bookmarked: false },
+  ])
+    store.confirm({
+      ...saved,
+      id: crypto.randomUUID(),
+      lineText: "準備に手間取った",
+      lineStartMs: 1000,
+      ...variant,
+    });
+  const view = render(createElement(ImmersionStudio, { onBack: () => {} }));
+  fireEvent.click(screen.getByRole("button", { name: /Listen to a moment/ }));
+  const picker = await screen.findByLabelText("Saved lines");
+  expect(Array.from(picker.querySelectorAll("option"), (o) => o.value)).toEqual(
+    ["", "1"],
+  );
+  expect(picker.textContent).not.toContain(saved.lineText);
+  fireEvent.change(picker, { target: { value: "1" } });
+  expect(picker.textContent).not.toContain(saved.lineText);
+  fireEvent.click(screen.getByRole("button", { name: "Reveal dialogue" }));
+  expect(picker.textContent).toContain(saved.lineText);
+  fireEvent.click(screen.getByRole("button", { name: "Hide dialogue" }));
+  expect(picker.textContent).not.toContain(saved.lineText);
+  fireEvent.click(screen.getByRole("button", { name: "Practice this line" }));
+  const original = await screen.findByRole("button", { name: "Play original" });
+  expect(play).not.toHaveBeenCalled();
+  const audio = view.container.querySelector("audio")!;
+  Object.defineProperty(audio, "readyState", { value: 1 });
+  await act(async () => {
+    fireEvent.click(original);
+  });
+  expect(audio.currentTime).toBe(2);
+  expect(play).toHaveBeenCalledTimes(1);
+  audio.currentTime = 3.65;
+  fireEvent.timeUpdate(audio);
+  expect(audio.currentTime).toBe(3.5);
+  expect(mocks.request).not.toHaveBeenCalled();
+  play.mockRestore();
+});
+
+it("never autoplays another recording after the original ends", async () => {
+  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+  const library = await immersionLibrary();
+  library.episodes.push({
+    ...library.episodes[0],
+    id: "next",
+    title: "Next episode",
+  });
+  vi.mocked(immersionLibrary).mockResolvedValueOnce(library);
+  const view = render(createElement(ImmersionStudio, { onBack: () => {} }));
+  const button = (name: RegExp) => screen.getByRole("button", { name });
+  fireEvent.click(button(/Stay with this show/));
+  const toggle = await screen.findByRole("switch", {
+    name: "Autoplay next episode",
+  });
+  fireEvent.click(toggle);
+  expect((toggle as HTMLInputElement).checked).toBe(true);
+  expect(button(/Next episode/)).toBeTruthy();
+  fireEvent.click(button(/Back to Practice/));
+  fireEvent.click(button(/Try a reply/));
+  const select = await screen.findByLabelText("Recording");
+  fireEvent.ended(view.container.querySelector("audio")!);
+  expect((select as HTMLSelectElement).value).toBe("recording");
+});
+
 it("keeps the dialogue and recording selection when audio fails", async () => {
   vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
   vi.mocked(resolveAudioUrl).mockRejectedValueOnce(Error("Clip unavailable"));

@@ -7,6 +7,7 @@ import {
   RetryNotice,
 } from "./immersion/PracticeControls";
 import { useImmersionStudio } from "./immersion/useImmersionStudio";
+import SavedPracticeLines from "./immersion/SavedPracticeLines";
 import {
   PracticeGuidance,
   SearchPracticePrompt,
@@ -210,7 +211,7 @@ function Practice({ onBack }: { onBack: () => void }) {
                     );
                   }}
                   onEnded={() => {
-                    if (continueQueue && episode) {
+                    if (tab !== "speak" && continueQueue && episode) {
                       const next = related.find(
                         (e) => episodes.indexOf(e) > episodes.indexOf(episode),
                       );
@@ -375,6 +376,16 @@ function Practice({ onBack }: { onBack: () => void }) {
                   {recording}
                   {line && (
                     <>
+                      <SavedPracticeLines
+                        history={history}
+                        lang={episode?.lang ?? lang}
+                        episodeId={episodeId}
+                        lines={lines}
+                        index={index}
+                        revealed={revealed}
+                        select={selectLine}
+                        busy={busy}
+                      />
                       <button
                         className="practice-soft"
                         aria-expanded={revealed}
@@ -395,6 +406,14 @@ function Practice({ onBack }: { onBack: () => void }) {
                           ))}
                         </div>
                       )}
+                      <button
+                        className="practice-item"
+                        disabled={busy}
+                        onClick={() => switchTab("speak")}
+                      >
+                        <Icon name="speech" />
+                        <span>Practice this line</span>
+                      </button>
                       <button
                         className="practice-item"
                         disabled={history.checking || busy || moment?.saved}
@@ -453,6 +472,7 @@ function Practice({ onBack }: { onBack: () => void }) {
                   replaceDraft={replaceDraft}
                   confirmReplacement={confirmReplacement}
                   pause={() => player.current?.pause()}
+                  original={canPlay ? { player, ...line } : null}
                   practicePrompt={practicePrompt}
                   response={response}
                   setResponse={setResponse}

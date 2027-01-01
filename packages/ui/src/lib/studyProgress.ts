@@ -188,6 +188,10 @@ class StudyProgress {
   items() {
     return this.rows.values();
   }
+  // Saved-only rows and a scheduled review can share the same cue.
+  *bookmarkedItems() {
+    for (const group of this.bookmarks.values()) yield* group.values();
+  }
   status(item: Target) {
     const key = sourceKey(item);
     const row = this.rows.get(key);

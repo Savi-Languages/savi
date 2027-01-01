@@ -91,6 +91,132 @@ it.each(["change scene", "leave", "discard", "hide page", "hide tab"])(
   },
 );
 
+function withOriginal() {
+  const original = document.createElement("audio");
+  const pause = vi.spyOn(original, "pause").mockImplementation(() => {});
+  const play = vi.spyOn(original, "play").mockResolvedValue(undefined);
+  Object.defineProperty(original, "readyState", { value: 1 });
+  render(
+    <LocalReply
+      pause={() => original.pause()}
+      original={{
+        player: { current: original },
+        startMs: 1200,
+        endMs: 2400,
+      }}
+    />,
+  );
+  return { pause, play, original };
+}
+
+it("keeps the original, mic and take mutually exclusive", async () => {
+  const { pause, play, original } = withOriginal();
+  click("Play original");
+  expect(play).toHaveBeenCalledOnce();
+  expect(request).not.toHaveBeenCalled();
+  expect(original.currentTime).toBe(1.2);
+  pause.mockClear();
+  click("Record reply");
+  await screen.findByText("Stop recording");
+  expect(pause).toHaveBeenCalled();
+  expect(screen.getByText("Play original").closest("button")?.disabled).toBe(
+    true,
+  );
+  click("Stop recording");
+  const take = await screen.findByLabelText("Replay your reply");
+  const stopTake = vi.spyOn(take as HTMLAudioElement, "pause");
+  fireEvent.play(take);
+  stopTake.mockClear();
+  click("Play original");
+  expect(stopTake).toHaveBeenCalled();
+  pause.mockClear();
+  fireEvent.play(take);
+  expect(pause).toHaveBeenCalled();
+  expect(revoke).not.toHaveBeenCalled();
+  click("Play original");
+  pause.mockClear();
+  hideTab();
+  expect(pause).toHaveBeenCalled();
+  expect(revoke).toHaveBeenCalledWith("blob:attempt");
+});
+
+it("retires pending original playback on a scene change", async () => {
+  const original = document.createElement("audio");
+  const pause = vi.spyOn(original, "pause").mockImplementation(() => {});
+  let reject!: () => void;
+  vi.spyOn(original, "play").mockReturnValue(
+    new Promise((_, no) => {
+      reject = () => no(Error("Left scene"));
+    }),
+  );
+  const view = render(
+    <LocalReply
+      key="a"
+      pause={vi.fn()}
+      original={{ player: { current: original }, startMs: 50, endMs: 1000 }}
+    />,
+  );
+  click("Play original");
+  pause.mockClear();
+  view.rerender(<LocalReply key="b" pause={vi.fn()} original={null} />);
+  expect(pause).toHaveBeenCalled();
+  await act(async () => reject());
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(quiet).toHaveBeenCalledOnce();
+  expect(screen.getByText(/Original audio unavailable/)).toBeTruthy();
+});
+
+it("drops late playback failures after switching to recording", async () => {
+  const { play } = withOriginal();
+  let reject!: () => void;
+  play.mockReturnValueOnce(
+    new Promise((_, no) => {
+      reject = () => no(Error("Late cancellation"));
+    }),
+  );
+  click("Play original");
+  click("Record reply");
+  await screen.findByText("Stop recording");
+  await act(async () => reject());
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByText("Stop recording")).toBeTruthy();
+  expect(quiet).toHaveBeenCalledOnce();
+});
+
+it.each([
+  [-1, 200],
+  [0, 0],
+  [300, 40],
+  [0, NaN],
+  [Infinity, 1],
+])(
+  "keeps controls usable without valid original timing %s to %s",
+  async (startMs, endMs) => {
+    const player = { current: document.createElement("audio") };
+    render(
+      <LocalReply pause={vi.fn()} original={{ player, startMs, endMs }} />,
+    );
+    expect(screen.queryByText("Play original")).toBeNull();
+    expect(screen.getByText(/Original audio unavailable/)).toBeTruthy();
+    click("Record reply");
+    await screen.findByText("Stop recording");
+    expect(request).toHaveBeenCalledOnce();
+  },
+);
+
+it("keeps the take when the original fails to start", async () => {
+  const { play } = withOriginal();
+  click("Record reply");
+  await screen.findByText("Stop recording");
+  click("Stop recording");
+  const take = await screen.findByLabelText("Replay your reply");
+  play.mockRejectedValueOnce(Error("Offline"));
+  click("Play original");
+  expect((await screen.findByRole("alert")).textContent).toMatch(/original/);
+  expect(screen.getByLabelText("Replay your reply")).toBe(take);
+  expect(revoke).not.toHaveBeenCalled();
+});
+
 it("recovers when replay fails without a pause event", async () => {
   const { view, player } = await replay();
   fireEvent.error(player);

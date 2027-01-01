@@ -101,6 +101,15 @@ export function locateReviewAudio(
   sourceStartMs: number,
   text?: string,
 ): { startMs: number; endMs: number } | null {
+  const line = locateReviewLine(sidecar.lines, sourceStartMs, text);
+  return line ? { startMs: line.startMs, endMs: line.endMs } : null;
+}
+
+export function locateReviewLine(
+  lines: Sidecar["lines"],
+  sourceStartMs: number,
+  text?: string,
+) {
   if (!Number.isFinite(sourceStartMs) || sourceStartMs < 0) return null;
   // Older records only identify the time. When text is present, even a
   // unique timestamp can point at a replaced track or a different caption.
@@ -116,7 +125,7 @@ export function locateReviewAudio(
           normalizeCueText(text.replace(/<[^>]*>|\{[^}]*\}/g, "")),
         ]);
   spellings?.delete("");
-  const matches = sidecar.lines.filter(
+  const matches = lines.filter(
     (line) =>
       line.sourceStartMs === sourceStartMs &&
       (!spellings ||
@@ -132,7 +141,7 @@ export function locateReviewAudio(
     endMs <= startMs
   )
     return null;
-  return { startMs, endMs };
+  return matches[0];
 }
 export async function reviewAudio(item: WatchReviewItem): Promise<{
   url: string;

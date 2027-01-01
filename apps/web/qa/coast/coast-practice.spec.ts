@@ -113,7 +113,18 @@ test("a private spoken reply supports replay or a typed fallback", async ({
   }
   await expect(section).toBeVisible();
   await page.getByLabel("Your response").fill("A draft to keep");
+  const source = page.locator(".coast-practice > audio");
+  await source.evaluate((el: HTMLAudioElement) => {
+    el.muted = true;
+    el.playbackRate = 0.5;
+  });
+  await act("Play original");
+  await expect
+    .poll(() => source.evaluate((el: HTMLAudioElement) => el.currentTime))
+    .toBeGreaterThan(0);
+  expect(await state()).toEqual([]);
   await act("Record reply");
+  await expect(source).toHaveJSProperty("paused", true);
   // Windows WebKit lacks a recorder. Exercise the typed fallback there.
   if (await page.evaluate(() => typeof MediaRecorder === "undefined")) {
     expect(info.project.use.browserName).toBe("webkit");
@@ -132,6 +143,11 @@ test("a private spoken reply supports replay or a typed fallback", async ({
     return;
   }
   await expect(section.getByText("Recording…")).toBeVisible();
+  await expect(
+    section.getByRole("button", {
+      name: "Play original",
+    }),
+  ).toBeDisabled();
   await expect
     .poll(async () => (await state())[0].seconds)
     .toBeGreaterThan(0.5);
@@ -141,8 +157,18 @@ test("a private spoken reply supports replay or a typed fallback", async ({
   expect((await state())[0].state).toBe("ended");
   await audio.evaluate(async (el: HTMLAudioElement) => {
     el.muted = true;
+    el.loop = true;
     await el.play();
   });
+  await act("Play original");
+  await expect(audio).toHaveJSProperty("paused", true);
+  await expect(source).toHaveJSProperty("paused", false);
+  await audio.evaluate(async (el: HTMLAudioElement) => {
+    el.loop = false;
+    await el.play();
+  });
+  await expect(source).toHaveJSProperty("paused", true);
+  await expect(audio).toHaveAttribute("src", /^blob:/);
   await inspect();
   await act("Try again");
   await expect(section.getByText("Recording…")).toBeVisible();
@@ -221,6 +247,33 @@ test("Practice playback, search, feedback and consent", async ({ page: p }) => {
   await expect(
     p.getByRole("button", { name: "Moment saved", exact: true }),
   ).toBeDisabled();
+  const saved = p.getByLabel("Saved lines", { exact: true });
+  await expect(saved).toHaveValue("1");
+  await expect(saved).toContainText("紅茶");
+  await action("Hide dialogue");
+  await expect(saved).not.toContainText("紅茶");
+  await action("Previous moment");
+  await expect(saved).toHaveValue("");
+  await saved.selectOption("1");
+  await action("Practice this line");
+  const original = p.locator(".coast-practice > audio");
+  await original.evaluate((audio: HTMLAudioElement) => {
+    audio.muted = true;
+  });
+  await action("Play original");
+  // The saved line starts 18 seconds into the show and 4 into this edit.
+  await expect
+    .poll(
+      () => original.evaluate((audio: HTMLAudioElement) => audio.currentTime),
+      { timeout: 9000 },
+    )
+    .toBeGreaterThanOrEqual(4);
+  await expect(original).toHaveJSProperty("paused", true, { timeout: 9000 });
+  const end = await original.evaluate(
+    (audio: HTMLAudioElement) => audio.currentTime,
+  );
+  expect(Math.abs(end - 7)).toBeLessThan(0.15);
+  await expect(p.getByLabel("Replay your reply")).toHaveCount(0);
   await action("Back to Practice");
   const jump = async (name: RegExp) =>
     p.getByRole("button", { name }).first().click({ timeout: 6000 });

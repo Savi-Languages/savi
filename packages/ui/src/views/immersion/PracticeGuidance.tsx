@@ -1,4 +1,5 @@
 import LocalReply from "../LocalReply";
+import type { OriginalLine } from "./useOriginalLine";
 import { optionalAccountSubject } from "../../lib/accountSubject";
 import { api } from "../../lib/instances";
 import ReadingDialog from "../ReadingDialog";
@@ -28,6 +29,7 @@ export function SpeakPracticePrompt({
   replaceDraft,
   confirmReplacement,
   pause,
+  original,
   busy,
   practicePrompt,
   response,
@@ -43,6 +45,7 @@ export function SpeakPracticePrompt({
   replaceDraft: boolean;
   confirmReplacement(value: boolean): void;
   pause(): void;
+  original: OriginalLine | null;
   busy: boolean;
   practicePrompt: string;
   response: string;
@@ -108,8 +111,12 @@ export function SpeakPracticePrompt({
           index,
           practicePrompt,
           line.text,
+          line.sourceStartMs,
+          line.startMs,
+          line.endMs,
         ])}
         pause={pause}
+        original={original}
       />
       <label className="flex flex-col gap-2">
         Your response

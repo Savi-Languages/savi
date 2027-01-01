@@ -1,13 +1,24 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { startRecording, type Recording } from "../lib/chat/mic";
 import { holdSelfAudio } from "../lib/selfAudio";
+import {
+  useOriginalLine,
+  type OriginalLine,
+} from "./immersion/useOriginalLine";
 import "../coast/local-reply.css";
 
-export default function LocalReply({ pause }: { pause: () => void }) {
+export default function LocalReply({
+  pause,
+  original,
+}: {
+  pause: () => void;
+  original?: OriginalLine | null;
+}) {
   const [status, show] = useState<
     "ready" | "waiting" | "recording" | "stopping" | "skipped"
   >("ready");
   const [error, fail] = useState("");
+  const source = useOriginalLine(original, fail);
   const [clip, listen] = useState("");
   const url = useRef("");
   const recording = useRef<Recording>(undefined);
@@ -20,6 +31,7 @@ export default function LocalReply({ pause }: { pause: () => void }) {
   }
   function dispose() {
     ticket.current++;
+    source.stop();
     recording.current?.abort();
     recording.current = undefined;
     audio.current?.pause();
@@ -120,6 +132,9 @@ export default function LocalReply({ pause }: { pause: () => void }) {
           {status === "recording" && <p role="status">Recording…</p>}
           {status === "stopping" && <p role="status">Finishing recording…</p>}
           {error && <p role="alert">{error}</p>}
+          {original !== undefined && !source.available && (
+            <p>Original audio unavailable. You can still record or type.</p>
+          )}
           {clip && (
             <audio
               controls
@@ -128,6 +143,7 @@ export default function LocalReply({ pause }: { pause: () => void }) {
               ref={audio}
               src={clip}
               onPlay={() => {
+                source.stop();
                 quiet();
                 release.current = holdSelfAudio();
               }}
@@ -140,6 +156,20 @@ export default function LocalReply({ pause }: { pause: () => void }) {
             />
           )}
           <div>
+            {source.available && (
+              <button
+                disabled={status !== "ready"}
+                onClick={() => {
+                  if (source.playing) return source.stop();
+                  audio.current?.pause();
+                  quiet();
+                  fail("");
+                  void source.play();
+                }}
+              >
+                {source.playing ? "Stop original" : "Play original"}
+              </button>
+            )}
             {status === "ready" && (
               <button onClick={() => void begin()}>
                 {clip ? "Try again" : "Record reply"}
