@@ -1,3 +1,6 @@
+.discover-page > .compare-picks {
+  display: block;
+}
 .discover-page > .compare-picks,
 .pick-comparison button {
   color: var(--coast-focus);
@@ -36,6 +39,22 @@
 }
 .pick-comparison p + p {
   margin-top: 8px;
+}
+.pick-follow {
+  margin-top: 12px;
+  padding-top: 4px;
+  border-top: 1px solid var(--coast-line);
+}
+.pick-follow [role="group"] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 16px;
+}
+.pick-comparison button + button {
+  margin-inline-start: 4px;
+}
+.pick-comparison button:disabled {
+  opacity: 0.6;
 }
 .pick-comparison section > button:last-child {
   border-top: 1px solid var(--coast-line);

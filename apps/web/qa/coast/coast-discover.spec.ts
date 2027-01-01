@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 test("Forecasts keeps search steady and returns to the filtered list", async ({
   page,
@@ -296,14 +296,11 @@ test("catalog retries, restores shows and opens the right film", async ({
   await expect(hide).toBeVisible();
 });
 
-test("full saved texts explain coverage and open the preparation line", async ({
-  page,
-}, info) => {
-  const first = "School";
-  const second = "Garden " + "Footpath".repeat(6);
+async function twoSavedTexts(page: Page, first: string, second: string) {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.addInitScript(
     ({ key, titles }) => {
+      if (localStorage.getItem(key)) return;
       const rows = titles.map((title, i) => ({
         document: {
           id: i
@@ -333,6 +330,14 @@ test("full saved texts explain coverage and open the preparation line", async ({
     },
     { key: records, titles: [first, second] },
   );
+}
+
+test("full saved texts explain coverage and open the preparation line", async ({
+  page,
+}, info) => {
+  const first = "School";
+  const second = "Garden " + "Footpath".repeat(6);
+  await twoSavedTexts(page, first, second);
   const route = picks + "&vocabulary&comparePicks";
   const top = page.locator(".discover-page > article");
   const order = page.getByLabel("Pick order");
@@ -375,4 +380,89 @@ test("full saved texts explain coverage and open the preparation line", async ({
   const active = page.locator('.reading-passage[aria-current="true"]');
   await expect(active).toHaveAttribute("data-sentence", "1");
   await expect(active).toContainText("猫");
+});
+
+test("later ratings compare frozen picks after reading both titles", async ({
+  page,
+}, info) => {
+  const route = picks + "&vocabulary&comparePicks";
+  await twoSavedTexts(page, "School", "Garden");
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  const check = "Check my picks";
+  const dialog = page.getByRole("dialog", { name: check });
+  const fits = dialog.getByText("Recommended had fewer misses.");
+  await page.goto(route);
+  await button("Recommendations").click();
+  await page
+    .getByLabel("Difficulty", { exact: true })
+    .selectOption("Challenging");
+  await button("See my picks").click();
+  const top = page.locator(".discover-page > article");
+  await expect(top).toContainText("Challenging");
+  await expect(top.locator("h2")).toHaveText("Garden");
+  await button(check).click();
+  await button("Track this pair").click();
+  const ranked = dialog.getByText("Recommended first · Garden");
+  await expect(ranked).toBeVisible();
+  await expect(dialog.getByText("Coverage first · School")).toBeVisible();
+  await expect(button("Just right")).toHaveCount(0);
+
+  for (const title of ["Garden", "School"]) {
+    await button("Open " + title).click();
+    const paper = page.getByRole("region", { name: "Passages", exact: true });
+    await paper.press("End");
+    if (title === "Garden") await button("Mark book as finished").click();
+    await button("Back to reading library").click();
+    await expect
+      .poll(() =>
+        page.evaluate(
+          ({ key, title }) => {
+            const rows = JSON.parse(localStorage.getItem(key)!);
+            return rows.find(
+              (b: { document: { title: string } }) =>
+                b.document.title === title,
+            )?.progress;
+          },
+          { key: records, title },
+        ),
+      )
+      .toMatchObject({ sentence: 2, finished: title === "Garden" });
+    // A later vocabulary update must not rewrite the two predictions.
+    await page.goto(route + "&learnedCat");
+    await button(check).click();
+    await expect(ranked).toBeVisible();
+    const group = dialog.getByRole("group", { name: "Rate " + title });
+    const rating = title === "Garden" ? "Just right" : "Too easy";
+    if (title === "Garden") {
+      await group.getByRole("button", { name: rating }).focus();
+      await page.screenshot({
+        path: info.outputPath("rating.png"),
+        animations: "disabled",
+      });
+    }
+    await group.getByRole("button", { name: rating }).click();
+    await expect(dialog.getByText("Your rating · " + rating)).toBeVisible();
+    if (title === "Garden") await expect(fits).toHaveCount(0);
+  }
+  // Navigation replaced the URL. Reopen the same QA route and account.
+  await page.goto(route + "&learnedCat");
+  await button(check).press("Enter");
+  await expect(fits).toBeVisible();
+  await expect(dialog.getByText(/Recommended 0 · Coverage 1/)).toBeVisible();
+  await expect(dialog.getByText(/0 of 1 pair with both/)).toBeVisible();
+  await expect(button("Track this pair")).toHaveCount(0);
+  const body = dialog.locator(".pick-comparison");
+  expect(await body.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+    true,
+  );
+  for (const theme of ["dark", "light"]) {
+    await page.evaluate((value) => {
+      document.documentElement.dataset.coast = value;
+    }, theme);
+    await page.screenshot({
+      path: info.outputPath("checks-" + theme + ".png"),
+      animations: "disabled",
+    });
+  }
 });

@@ -84,7 +84,7 @@ export function evaluateOrders(pairs: Pair[], now: number) {
       recommendedMisses,
       coverageMisses,
       verdict,
-    };
+    } as const;
   }
   return { ratings: compare("rating"), recall: compare("recall") };
 }

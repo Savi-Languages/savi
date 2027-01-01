@@ -2,6 +2,7 @@ import { readingAccountScope } from "../lib/readingRepository";
 import { bookArt } from "./bookArt";
 import ReadingDialog from "./ReadingDialog";
 import PickComparison from "./PickComparison";
+import PickChecks from "./PickChecks";
 import CatalogPicks from "./CatalogPicks";
 import { pickPriority, pickReason } from "../lib/pickOrder";
 import Icon from "./Icon";
@@ -340,6 +341,15 @@ function Picks({
         </button>
       </details>
       <PickComparison books={items} profile={profile} checking={checking} />
+      <PickChecks
+        scope={readingAccountScope()}
+        lang={lang}
+        books={books}
+        hidden={omitted}
+        items={items}
+        scores={scores}
+        checking={checking}
+      />
       {first ? (
         <article data-coast-art="">
           <Glyph name={first.source?.showTitle ? "Fruit" : bookArt(first)} />
