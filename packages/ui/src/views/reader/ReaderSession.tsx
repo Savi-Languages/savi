@@ -510,6 +510,8 @@ export function ReaderSession({
             const timed = doc.sentences[index]?.startMs !== undefined;
             if (listen && (resume || !timed)) setListen(false);
             if (video.clip && !resume) {
+              // A previous save message can cover the chosen line in landscape.
+              setNotice("");
               controller.current?.pause();
               viewport.setFollow(true);
               jump(index, timed);

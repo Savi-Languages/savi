@@ -91,7 +91,7 @@ function open(timed = true, drive = false) {
   const view = render(
     <ReaderSession initial={initial} repository={repository} onBack={back} />,
   );
-  return { ...view, save, back };
+  return { ...view, save, back, initial };
 }
 it("offers a session video for timed text alongside Choose audio", () => {
   open();
@@ -137,7 +137,7 @@ function metadata(video: HTMLVideoElement, duration = 6, width = 160) {
   fireEvent.canPlay(video);
 }
 it("uses the selected cue and keeps the audiobook clock intact", async () => {
-  const { save, container, back } = open();
+  const { save, container, back, initial } = open();
   choose();
   const video = (await screen.findByLabelText(
     "Local video",
@@ -159,8 +159,10 @@ it("uses the selected cue and keeps the audiobook clock intact", async () => {
   expect(video.getAttribute("src")).toBeNull();
   expect(local.replace).not.toHaveBeenCalled();
   expect(save).toHaveBeenCalled();
-  for (const [, progress] of save.mock.calls) {
-    expect(progress.audioMs).toBe(1200);
+  for (const [, update] of save.mock.calls) {
+    const progress =
+      typeof update === "function" ? update(initial.progress) : update;
+    expect(progress.audioMs).toBe(initial.progress.audioMs);
     expect(JSON.stringify(progress)).not.toMatch(/private|blob:/);
   }
   expect(fetch).not.toHaveBeenCalled();

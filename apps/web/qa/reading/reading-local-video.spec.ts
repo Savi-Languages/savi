@@ -147,6 +147,7 @@ test("a local video returns to the second saved cue in the reader", async ({
     .toBeCloseTo(3, 1);
   await expect(second).toHaveAttribute("aria-current", "true");
   for (const theme of ["light", "dark"]) {
+    await expect(page.locator(".reading-notice")).toHaveCount(0);
     await page.evaluate((theme) => {
       document.documentElement.dataset.coast = theme;
     }, theme);
@@ -163,6 +164,22 @@ test("a local video returns to the second saved cue in the reader", async ({
         .evaluate((el) => el.scrollWidth - el.clientWidth),
     ).toBeLessThanOrEqual(1);
   }
+  const overflow = await button("Close video").evaluate((el) => {
+    const label = el.textContent;
+    try {
+      el.textContent = "Close this video and keep reading the transcript";
+      const bounds = el.getBoundingClientRect();
+      const panel = el.parentElement!.getBoundingClientRect();
+      return Math.max(
+        el.scrollWidth - el.clientWidth,
+        bounds.bottom - panel.bottom,
+        panel.left - bounds.left,
+      );
+    } finally {
+      el.textContent = label;
+    }
+  });
+  expect(overflow).toBeLessThanOrEqual(1);
   await button("Close video").press("Enter");
   await expect(video).toHaveCount(0);
   await expect(second).toHaveAttribute("data-bookmarked", "true");
