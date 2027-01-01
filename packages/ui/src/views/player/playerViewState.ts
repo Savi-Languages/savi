@@ -52,7 +52,7 @@ export function usePlayerControls(
     setActiveIndex,
     listen,
     setListen(next: boolean) {
-      if (listen && !next && captions.mode !== "full") captions.record("exits");
+      if (listen && !next) captions.record("exits");
       setListen(next);
     },
     findScope,

@@ -55,7 +55,11 @@ test("listening captions use an explicit mode and a keyboard reveal", async ({
   await page.keyboard.press("Tab");
   await expect(btn("Open transcript")).toBeFocused();
   await expect(btn("Open transcript")).toBeInViewport({ ratio: 1 });
-  await btn("Open transcript").click();
+  await page.keyboard.press("Tab");
+  await expect(btn("Replay with full text")).toBeFocused();
+  await expect(btn("Replay with full text")).toBeInViewport({ ratio: 1 });
+  if (info.project.use.hasTouch) await btn("Open transcript").tap();
+  else await btn("Open transcript").click();
   await expect(btn("Read")).toHaveAttribute("aria-pressed", "true");
   await btn("Player settings").click();
   await page
@@ -83,6 +87,7 @@ test("listening captions use an explicit mode and a keyboard reveal", async ({
 
 test("full replay stays with the current cue and clears on seek", async ({
   page,
+  browserName,
 }, info) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/qa/reading.html?wordDialog=episode&httpAudio=long");
@@ -102,6 +107,11 @@ test("full replay stays with the current cue and clears on seek", async ({
   });
   await page.keyboard.press("Escape");
   await btn("Listen").click();
+  // Keep the regular player controls inside the fullscreen document.
+  if (browserName === "chromium") {
+    await page.evaluate(() => document.documentElement.requestFullscreen());
+    await expect(page.locator("html:fullscreen")).toHaveCount(1);
+  }
   const cue = page.locator(".book-listen p[lang]");
   await expect(btn("Reveal line")).toBeVisible();
   const replay = btn("Replay with full text");
@@ -109,13 +119,28 @@ test("full replay stays with the current cue and clears on seek", async ({
   await expect(cue).toHaveText("猫。");
   const audio = page.locator("audio").first();
   await waitForAudioProgress(audio);
-  await replay.click();
+  if (info.project.use.hasTouch) await replay.tap();
+  else await replay.click();
   await expect(cue).toHaveText("猫。");
   await expect(btn("Reveal line")).toHaveCount(0);
   await expect(audio).toHaveJSProperty("paused", true, { timeout: 15_000 });
   await page.getByRole("slider", { name: "Seek" }).press("Home");
   await expect(btn("Reveal line")).toBeVisible();
   await expect(cue).toHaveCount(0);
+  if (info.project.use.hasTouch) await btn("Reveal line").tap();
+  else await btn("Reveal line").press("Enter");
+  await expect(cue).toHaveText("猫。");
+  if (browserName === "chromium") {
+    await btn("Player settings").click();
+    await page
+      .locator("summary")
+      .filter({ hasText: "Transcript display" })
+      .click();
+    await btn("Full").click();
+    await expect(btn("Full")).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator("html:fullscreen")).toHaveCount(1);
+    await page.evaluate(() => document.exitFullscreen());
+  }
 });
 
 test("Only choosing Read counts and reload keeps only the mode", async ({

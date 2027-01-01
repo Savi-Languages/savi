@@ -18,6 +18,7 @@ const delays = [
 type Mode = (typeof options)[number]["value"];
 type Delay = (typeof delays)[number]["value"];
 type Counters = { reveals: number; exits: number };
+const empty: Counters = { reveals: 0, exits: 0 };
 
 function useCaptionChoice<T extends string>(
   key: string,
@@ -53,12 +54,17 @@ export function useCaptionMode(scope: string) {
     delays,
     "line",
   );
-  const [counts, count] = useState<{ key: string; data: Counters }>();
-  const data = counts?.key === key ? counts.data : { reveals: 0, exits: 0 };
+  const [counts, count] = useState<{
+    key: string;
+    byMode: Partial<Record<Mode, Counters>>;
+  }>();
+  const data = counts?.key === key ? (counts.byMode[mode] ?? empty) : empty;
   function record(action: keyof Counters) {
     count((old) => {
-      const value = old?.key === key ? old.data : { reveals: 0, exits: 0 };
-      return { key, data: { ...value, [action]: value[action] + 1 } };
+      const byMode = old?.key === key ? old.byMode : {};
+      const value = byMode[mode] ?? empty;
+      const next = { ...value, [action]: value[action] + 1 };
+      return { key, byMode: { ...byMode, [mode]: next } };
     });
   }
   return { scope, mode, choose, delay, chooseDelay, record, data };
@@ -66,6 +72,8 @@ export function useCaptionMode(scope: string) {
 type Control = ReturnType<typeof useCaptionMode>;
 
 export function CaptionOptions({ control }: { control: Control }) {
+  const { reveals, exits } = control.data;
+  const label = options.find((o) => o.value === control.mode)?.label;
   return (
     <div className="coast-hints">
       <strong>Captions in Listen</strong>
@@ -103,13 +111,16 @@ export function CaptionOptions({ control }: { control: Control }) {
         }{" "}
         You can reveal the full line at any time.
       </small>
-      {control.mode !== "full" && (
+      {(control.mode !== "full" || exits > 0) && (
         <small>
-          This session · {control.data.reveals} manual{" "}
-          {control.data.reveals === 1 ? "reveal" : "reveals"} ·{" "}
-          {control.data.exits}{" "}
-          {control.data.exits === 1 ? "switch" : "switches"} to Read. These
-          actions do not grade recall.
+          {label} this session ·{" "}
+          {control.mode !== "full" && (
+            <>
+              {reveals} manual {reveals === 1 ? "reveal" : "reveals"} ·{" "}
+            </>
+          )}
+          {exits} {exits === 1 ? "switch" : "switches"} to Read. These actions
+          do not grade recall.
         </small>
       )}
     </div>
@@ -221,21 +232,23 @@ export function ListeningCaptions({
           Reveal line
         </button>
       )}
-      <button onClick={read}>Open transcript</button>
-      {replay && (
-        <button
-          type="button"
-          onClick={() => {
-            // Rewinding hides even an automatically revealed line. Keep
-            // this cue visible until a seek, track or cue change.
-            if (!full) control.record("reveals");
-            show(true);
-            replay();
-          }}
-        >
-          Replay with full text
-        </button>
-      )}
+      <div className="coast-caption-actions">
+        <button onClick={read}>Open transcript</button>
+        {replay && (
+          <button
+            type="button"
+            onClick={() => {
+              // Rewinding hides even an automatically revealed line. Keep
+              // this cue visible until a seek, track or cue change.
+              if (!full) control.record("reveals");
+              show(true);
+              replay();
+            }}
+          >
+            Replay with full text
+          </button>
+        )}
+      </div>
     </div>
   );
 }

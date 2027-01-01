@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { render, screen, cleanup, fireEvent } from "@testing-library/react";
 import { afterEach, it, expect, vi } from "vitest";
+import { findActiveLineIndex } from "../lib/sidecarSync";
 import {
   caption,
   ListeningCaptions,
@@ -137,6 +138,40 @@ it("lets each learner time the reveal and keeps Full as an override", () => {
   render(<View scope="a-ja" now={1100} />);
   expect(screen.getByText(line.text)).toBeTruthy();
   expect(button("Full").getAttribute("aria-pressed")).toBe("true");
+});
+
+it("resets both languages when overlapping cues change or rewind", () => {
+  const cues = [
+    line,
+    { ...line, index: 2, text: "風", startMs: 1500, endMs: 2500 },
+  ];
+  function View({ now }: { now: number }) {
+    const active = findActiveLineIndex(cues, now);
+    return (
+      <ListeningCaptions
+        control={useCaptionMode("a")}
+        lang="ja"
+        line={cues[active]}
+        now={now}
+        translation={active === 0 ? "rain and snow" : "wind"}
+        read={vi.fn()}
+      />
+    );
+  }
+  localStorage.setItem("soak.captions.v1.a", "later");
+  const view = render(<View now={1450} />);
+  fireEvent.click(screen.getByText("Reveal line"));
+  expect(screen.getByText(/rain and snow/)).toBeTruthy();
+  for (const now of [1500, 1600, 2099]) {
+    view.rerender(<View now={now} />);
+    expect(screen.queryByText(/雨|風|rain and snow|wind/)).toBeNull();
+  }
+  view.rerender(<View now={2100} />);
+  expect(screen.getByText("風")).toBeTruthy();
+  expect(screen.getByText(/wind/)).toBeTruthy();
+  view.rerender(<View now={1450} />);
+  expect(screen.queryByText(/雨|風|rain and snow|wind/)).toBeNull();
+  expect(screen.getByText("Reveal line")).toBeTruthy();
 });
 
 it("keeps a manual reveal with its learner even in the same mode", () => {

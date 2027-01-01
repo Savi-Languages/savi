@@ -9,6 +9,7 @@ import {
   play,
   playerMocks,
 } from "./playerTestFixture";
+import PlayerView from "../PlayerView";
 
 installPlayerFixture();
 afterEach(() => localStorage.clear());
@@ -40,6 +41,14 @@ it("counts departures from assisted Listen without grading", async () => {
   click("Reveal line");
   click("Open transcript");
   await options();
+  expect(
+    screen.getByText(/1 manual reveal\b.*2 switches to Read/),
+  ).toBeTruthy();
+  click("Full");
+  expect(screen.getByText(/Full this session · 1 switch to Read/)).toBeTruthy();
+  click("Unfamiliar words");
+  expect(screen.getByText(/0 manual reveals.*0 switches to Read/)).toBeTruthy();
+  click("Delayed");
   expect(
     screen.getByText(/1 manual reveal\b.*2 switches to Read/),
   ).toBeTruthy();
@@ -101,6 +110,33 @@ it("uses the selected caption language for heard text", async () => {
     kind: "heardText",
     payload: expect.objectContaining({ lang: "es", text: "hola" }),
   });
+});
+
+it("clears a reveal at the same cue on a new capture", async () => {
+  playerMocks.state.lineCount = 2;
+  playerMocks.state.introMs = 0;
+  playerMocks.state.firstLine = "大雨";
+  const selected = { ...episode, source: "daemon" as const, lang: "ja" };
+  const { rerender, container } = await mount({ selected });
+  click("Listen");
+  await select("Delayed");
+  click("Reveal line");
+  const listen = () =>
+    within(container.querySelector<HTMLElement>(".book-listen")!);
+  expect(listen().getByText("大雨")).toBeTruthy();
+  playerMocks.state.firstLine = "大雪";
+  rerender(
+    <PlayerView
+      episode={{ ...selected, captureId: "cap-2" }}
+      onBack={() => {}}
+      onSynthesis={() => {}}
+    />,
+  );
+  await flush();
+  expect(listen().queryByText(/大雨|大雪/)).toBeNull();
+  click("Reveal line");
+  expect(listen().getByText("大雪").lang).toBe("ja");
+  expect(playerMocks.state.enqueued).toEqual([]);
 });
 
 it("keeps the player and track language through reveals", async () => {

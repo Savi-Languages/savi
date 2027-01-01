@@ -88,6 +88,81 @@ test("plays the sampled audio before revealing the reading cue", async ({
   await expect(dialog.getByText(/reading · 2 of 2/)).toBeVisible();
 });
 
+// Fresh contexts keep the first listening answer independent of reading
+// practice. The scripted miss checks scoring, not a learner outcome.
+for (const mode of ["Full", "Delayed"]) {
+  test("listening check after " + mode + " practice", async ({ page }) => {
+    await page.goto(
+      "/qa/reading.html?wordDialog=episode&ankiFilePreview&httpAudio",
+    );
+    const button = (name: string) =>
+      page.getByRole("button", { name, exact: true });
+    const settings = async (title: string) => {
+      await button("Player settings").click();
+      await page.locator("summary").filter({ hasText: title }).click();
+    };
+    const marks = () =>
+      page.evaluate(() => {
+        const key = Object.keys(localStorage).find(
+          (k) => k.startsWith('["soak.recall.1",') && k.endsWith("]"),
+        );
+        return key ? JSON.parse(localStorage.getItem(key)!) : [];
+      });
+    await button("Listen").click();
+    await settings("Transcript display");
+    await button(mode).click();
+    await page.keyboard.press("Escape");
+    await expect.poll(marks).toHaveLength(1);
+    const baseline = await marks();
+    expect(baseline[0]).toMatchObject({ slot: 0, result: null });
+    expect(baseline[0].samples[0].cue).toBe(0);
+    const cue = page.locator(".book-listen [lang]");
+    if (mode === "Delayed") {
+      await expect(cue).toHaveCount(0);
+      await expect(button("Reveal line")).toBeVisible();
+    } else {
+      await expect(cue).toContainText("猫");
+    }
+    const audio = page.locator("audio").first();
+    await settings("Speed and repeat");
+    await button("Repeat this line").click();
+    await waitForAudioProgress(audio);
+    await expect.poll(() => audio.evaluate(stoppedAt, 1)).toBe(true);
+    await expect(cue).toContainText("猫");
+    await page.getByRole("slider", { name: "Seek" }).press("Home");
+    await expect.poll(() => audio.evaluate(stoppedAt, 0)).toBe(true);
+    if (mode === "Delayed") await button("Reveal line").click();
+    await button("Read").click();
+    await button("Listen").click();
+    await settings("Transcript display");
+    const count =
+      mode === "Full"
+        ? /Full this session · 1 switch to Read/
+        : /Delayed this session · 1 manual reveal · 1 switch to Read/;
+    await expect(page.getByText(count)).toBeVisible();
+    expect(await marks()).toEqual(baseline);
+    await button("Episode recall").click();
+    const dialog = page.getByRole("dialog", { name: "Episode recall" });
+    await dialog.getByText("Start recall check").click();
+    await expect(dialog.getByText("Line 1 · listening")).toBeVisible();
+    const answer = dialog.getByText("Not yet", { exact: true });
+    await expect(answer).toBeDisabled();
+    await expect(dialog.locator("[lang],mark")).toHaveCount(0);
+    await dialog.getByText("Play original audio").click();
+    await waitForAudioProgress(audio);
+    await expect.poll(() => audio.evaluate(stoppedAt, 1)).toBe(true);
+    await expect(answer).toBeEnabled();
+    await expect(dialog.locator("[lang],mark")).toHaveCount(0);
+    expect(await marks()).toEqual(baseline);
+    await answer.click();
+    await expect(dialog.getByText("Line 1 · reading")).toBeVisible();
+    expect(await marks()).toEqual([
+      baseline[0],
+      expect.objectContaining({ slot: 1, result: false, samples: [] }),
+    ]);
+  });
+}
+
 test("recall hides the cue and resumes a skipped stage", async ({
   page,
 }, info) => {
