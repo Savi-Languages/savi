@@ -49,8 +49,8 @@ pub use review_session::{
 use review_session::{DEFAULT_THROUGHPUT, THROUGHPUT_WINDOW_DAYS};
 pub use words::{
     get_words_buckets, get_words_list, get_words_proficiency, get_words_report,
-    post_words_warm, BucketsResponse, ProficiencyResponse, WarmResponse,
-    WordListQuery, WordListResponse, WordListRow,
+    post_words_warm, BucketsQuery, BucketsResponse, ProficiencyResponse,
+    WarmResponse, WordListQuery, WordListResponse, WordListRow,
 };
 
 use crate::auth::AuthUser;

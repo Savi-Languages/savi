@@ -65,6 +65,48 @@ fn lemmas(v: &serde_json::Value) -> Vec<String> {
 }
 
 #[tokio::test]
+async fn review_buckets_share_word_list_dates_and_stay_private() {
+    use super::fixtures::get_as;
+    let app = app();
+    seed_word_list(&app).await;
+
+    let plain = "/v2/words/ja/buckets";
+    let path = "/v2/words/ja/buckets?review=true";
+    let (_, legacy) = send(&app, get(plain)).await;
+    assert!(legacy.get("review").is_none());
+    let (_, off) = send(&app, get(&format!("{plain}?review=false"))).await;
+    assert_eq!(legacy, off);
+    let (status, index) = send(&app, get(path)).await;
+    assert_eq!(status, StatusCode::OK, "{index}");
+    assert_eq!(index["review"]["lang"], "ja");
+    let dates = index["review"]["dueAtMs"].as_object().unwrap();
+    assert!(dates["黙秘"].as_i64().unwrap() > 0);
+    let (_, list) = send(&app, get("/v2/words/ja/list?limit=200")).await;
+    for row in list["words"].as_array().unwrap() {
+        let lemma = row["lemma"].as_str().unwrap();
+        assert_eq!(index["buckets"][lemma], row["bucket"], "{lemma}");
+        assert_eq!(
+            index["review"]["dueAtMs"][lemma], row["dueAtMs"],
+            "{lemma}"
+        );
+    }
+    for request in [
+        get_as(path, "other"),
+        get("/v2/words/es/buckets?review=true"),
+    ] {
+        let (_, other) = send(&app, request).await;
+        assert_eq!(other["buckets"], serde_json::json!({}));
+        assert_eq!(other["review"]["dueAtMs"], serde_json::json!({}));
+    }
+    let update = serde_json::json!({"lang":"ja","lemma":"黙秘"});
+    let (status, _) = send(&app, post("/v2/words/mark-known", update)).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, updated) = send(&app, get(path)).await;
+    assert_ne!(index["buckets"]["黙秘"], "known");
+    assert_eq!(updated["buckets"]["黙秘"], "known");
+}
+
+#[tokio::test]
 async fn word_list_pages_without_losing_or_repeating_a_row() {
     // The property staged loading depends on: page 2 must continue page 1
     // exactly. Without a total order on the sort key, rows that tie can swap

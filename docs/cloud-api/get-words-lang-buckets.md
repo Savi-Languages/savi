@@ -13,7 +13,7 @@
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
 | `lang` (path) | string | Yes | BCP-47-ish code, e.g. `"ja"`, `"es"`. Selects which language's streams to project. |
-| (query params) | — | — | None |
+| `review` (query) | boolean | No | Include review dates. Defaults to false. |
 | (body) | — | — | None |
 
 Example: `GET /v2/words/es/buckets`
@@ -42,6 +42,18 @@ Example: `GET /v2/words/es/buckets`
 ## Behaviour
 
 Identical read path to [`/report`](./get-words-lang-report.md) — fetches the user's raw `TokenEncounter` + `LearningAction` streams for `{lang}` and projects them through savi-core's `buckets_over` (**the SAME Level-2 code the daemon runs locally**). The only difference from `report_over` is that `buckets_over` **keeps Known lemmas** (and returns a flat lemma→bucket map rather than the New/WordBox summary arrays). Lemmatization is per-language and computed at read time (Japanese ships an embedded analyzer; Spanish lowercases the surface today — no event migration when the analyzer improves). Buckets are **derived, never a stored column**.
+
+## Optional review dates
+
+`GET /v2/words/ja/buckets?review=true` returns the buckets used by personal
+stats, including words promoted to Known by the scheduler. The response
+adds `review.lang` and `review.dueAtMs`. The latter maps lemmas to Unix
+milliseconds using the same comprehension schedule as the word list.
+A missing date means there is no scheduled review for that lemma.
+The extension matches words locally. No subtitle text is sent.
+
+Omitting `review` or setting it to false keeps the original glossing
+response and avoids computing review dates.
 
 ## Related
 

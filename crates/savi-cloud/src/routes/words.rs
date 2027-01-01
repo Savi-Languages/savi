@@ -19,12 +19,54 @@ pub async fn get_words_report(
     Ok(Json(savi_core::vocab::report_from_aggs(&projections.aggs)))
 }
 
+#[derive(Deserialize)]
+pub struct BucketsQuery {
+    #[serde(default)]
+    review: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ReviewDates {
+    lang: String,
+    due_at_ms: HashMap<String, i64>,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BucketsResponse {
     /// lemma → bucket (`new` | `word_box` | `known`). Untracked lemmas are
     /// absent.
     buckets: HashMap<String, Bucket>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    review: Option<ReviewDates>,
+}
+
+fn review_standings(
+    lang: &str,
+    projections: &crate::deck_cache::Projections,
+    now: i64,
+) -> HashMap<String, review::WordStanding> {
+    let deck = &projections.deck;
+    let throughput = deck.throughput_per_day(
+        now,
+        THROUGHPUT_WINDOW_DAYS,
+        DEFAULT_THROUGHPUT,
+    );
+    let values = word_values(lang, &projections.aggs);
+    let scoring =
+        review::SessionScoring::new(&values, tokens_per_day(&projections.aggs));
+    // The list describes every tracked word, so it must NOT apply the session's
+    // due gate — a word that is not due still needs a row.
+    let scoring = scoring.including_not_due();
+    review::word_standings(
+        deck,
+        review::Direction::Comprehension,
+        now,
+        throughput,
+        &scoring,
+        |lemma| review::is_probable_proper_noun(deck, lemma),
+    )
 }
 
 /// `GET /v2/words/{lang}/buckets` — the Known-INCLUSIVE per-lemma bucket map,
@@ -36,11 +78,29 @@ pub async fn get_words_buckets(
     State(state): State<Arc<AppState>>,
     AuthUser(user): AuthUser,
     Path(lang): Path<String>,
+    axum::extract::Query(query): axum::extract::Query<BucketsQuery>,
 ) -> ApiResult<Json<BucketsResponse>> {
-    // SV-26: the shared fold, not a private replay of the whole history.
     let projections = projections(&state, &user, &lang).await?;
+    if !query.review {
+        return Ok(Json(BucketsResponse {
+            buckets: savi_core::vocab::buckets_from_aggs(&projections.aggs),
+            review: None,
+        }));
+    }
+    // Keep the subtitle index local. The server needs only the language.
+    let buckets: HashMap<_, _> =
+        review::bucket_standings(&projections.deck, &projections.aggs)
+            .into_iter()
+            .map(|(lemma, row)| (lemma, row.bucket))
+            .collect();
+    let due_at_ms = review_standings(&lang, &projections, now_ms())
+        .into_iter()
+        .filter(|(lemma, _)| buckets.contains_key(lemma))
+        .map(|(lemma, row)| (lemma, row.due_at_ms))
+        .collect();
     Ok(Json(BucketsResponse {
-        buckets: savi_core::vocab::buckets_from_aggs(&projections.aggs),
+        buckets,
+        review: Some(ReviewDates { lang, due_at_ms }),
     }))
 }
 
@@ -218,25 +278,7 @@ pub async fn get_words_list(
     let mut rows_src = savi_core::vocab::inventory_from_aggs(&projections.aggs);
 
     let now = now_ms();
-    let throughput = deck.throughput_per_day(
-        now,
-        THROUGHPUT_WINDOW_DAYS,
-        DEFAULT_THROUGHPUT,
-    );
-    let values = word_values(&lang, &projections.aggs);
-    let scoring =
-        review::SessionScoring::new(&values, tokens_per_day(&projections.aggs));
-    // The list describes every tracked word, so it must NOT apply the session's
-    // due gate — a word that is not due still needs a row.
-    let scoring = scoring.including_not_due();
-    let standings = review::word_standings(
-        deck,
-        review::Direction::Comprehension,
-        now,
-        throughput,
-        &scoring,
-        |lemma| review::is_probable_proper_noun(deck, lemma),
-    );
+    let standings = review_standings(&lang, &projections, now);
     let proficiency = review::proficiency_map(deck, now);
     // The same read-time promotion the coverage chart applies, for the same
     // reason: buckets classify on explicit evidence only, so without it a word
