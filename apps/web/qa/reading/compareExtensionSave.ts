@@ -25,7 +25,7 @@ function panelScript() {
 export async function compareExtensionSave(
   page: Page,
   webm: string,
-  transcript: string,
+  cues: { start: number; end: number; text: string }[],
 ) {
   const peer = await page.context().newPage();
   const fixture = new URL("/qa/synthetic-study", page.url()).href;
@@ -47,21 +47,11 @@ export async function compareExtensionSave(
     await peer.addScriptTag({ content: panelScript() });
     await peer.locator("input").setInputFiles(webm);
     const player = peer.locator("video");
-    await player.evaluate(async (video: HTMLVideoElement, captions) => {
+    await player.evaluate((video: HTMLVideoElement) => {
       const source = document.querySelector("input")!.files![0];
       video.src = URL.createObjectURL(source);
       video.muted = true;
-      const track = document.createElement("track");
-      const blob = new Blob([captions], { type: "text/vtt" });
-      track.src = URL.createObjectURL(blob);
-      track.srclang = "ja";
-      await new Promise<void>((resolve, reject) => {
-        track.onload = () => resolve();
-        track.onerror = () => reject(Error("Synthetic captions failed"));
-        video.append(track);
-        track.track.mode = "hidden";
-      });
-    }, transcript);
+    });
     await expect
       .poll(
         () =>
@@ -78,13 +68,22 @@ export async function compareExtensionSave(
         { timeout: 12000 },
       )
       .toBe(true);
-    await player.evaluate(async (video: HTMLVideoElement) => {
+    // WebKit can leave a hidden blob-backed <track> waiting for load.
+    // Keep real cue activation and seeking without a second file load.
+    await player.evaluate((video: HTMLVideoElement, captions) => {
+      const track = video.addTextTrack("subtitles", "Japanese", "ja");
+      track.mode = "hidden";
+      for (const { start, end, text } of captions)
+        track.addCue(new VTTCue(start, end, text));
       video.currentTime = 3;
-      await video.play();
-    });
+      void video.play().catch((error) => {
+        video.dataset.playError = String(error);
+      });
+    }, cues);
     await expect
       .poll(() =>
         player.evaluate((video: HTMLVideoElement) => {
+          if (video.dataset.playError) throw Error(video.dataset.playError);
           const cue = video.textTracks[0].activeCues?.[0];
           if (
             !cue ||

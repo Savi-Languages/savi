@@ -58,9 +58,19 @@ test("a local video returns to the second saved cue in the reader", async ({
   });
   await page.goto("/qa/reading.html");
   await openBookImport(page);
+  // One source for the reader's VTT file and the peer's native text track.
+  const cues = [
+    { start: 0, end: 2, text: "雨が止んだ。" },
+    { start: 3, end: 5, text: "雨が止んだ。" },
+  ];
+  const timestamp = (s: number) => "00:" + String(s).padStart(2, "0") + ".000";
   const transcript =
-    "WEBVTT\n\n00:00.000 --> 00:02.000\n雨が止んだ。\n\n" +
-    "00:03.000 --> 00:05.000\n雨が止んだ。\n";
+    "WEBVTT\n\n" +
+    cues
+      .map(({ start, end, text }) =>
+        [timestamp(start) + " --> " + timestamp(end), text, ""].join("\n"),
+      )
+      .join("\n");
   await page
     .getByLabel("Text or aligned transcript", { exact: true })
     .setInputFiles({
@@ -191,7 +201,7 @@ test("a local video returns to the second saved cue in the reader", async ({
   await expect(picker).toHaveCount(1);
   expect(external).toEqual([]);
   await test.step("Compare saves on the same local cue", async () => {
-    const panelMs = await compareExtensionSave(page, path, transcript);
+    const panelMs = await compareExtensionSave(page, path, cues);
     const measurement = {
       profile: info.project.name,
       source: "synthetic-webm",
