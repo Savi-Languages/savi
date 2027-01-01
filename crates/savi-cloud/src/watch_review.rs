@@ -174,6 +174,9 @@ pub enum ReviewScope<'a> {
     Cue(&'a WatchItem),
     Capture(&'a SaveItem),
     Language(&'a str),
+    /// All non-retired rows for the base language, before hiding Known
+    /// points. Only the practice count should apply the knowledge filter.
+    PersonalStats(&'a str),
     Discoveries,
 }
 
@@ -199,6 +202,11 @@ impl ReviewScope<'_> {
                     && item.line_start_ms == cue.line_start_ms
             }
             Self::Language(lang) => item.lang == lang,
+            Self::PersonalStats(lang) => item
+                .lang
+                .split('-')
+                .next()
+                .is_some_and(|tag| tag.eq_ignore_ascii_case(lang)),
             Self::Discoveries => item.kind == "discovery",
         }
     }
@@ -234,6 +242,7 @@ impl ReviewScope<'_> {
                 add("lang", lang);
                 None
             }
+            Self::PersonalStats(_) => None,
             Self::Discoveries => {
                 add("kind", "discovery");
                 None

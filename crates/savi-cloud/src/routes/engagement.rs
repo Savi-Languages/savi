@@ -324,6 +324,30 @@ pub async fn get_session_history(
     Ok(Json(serde_json::json!({ "sessions": sessions })))
 }
 
+// The Saved library keeps covered vocabulary. Apply the practice filter
+// only after counting bookmarks in the same non-retired snapshot.
+fn personal_counts(
+    mut items: Vec<crate::watch_review::WatchItem>,
+    knowledge: &[crate::review_pipeline::Knowledge],
+    now: i64,
+) -> (usize, usize) {
+    let saved = items
+        .iter()
+        .filter(|i| crate::watch_review::is_saved(i))
+        .count();
+    crate::review_pipeline::filter_known(&mut items, knowledge);
+    let due = items
+        .iter()
+        .filter(|i| {
+            !i.dismissed
+                && i.state == "scheduled"
+                && i.feedback.as_deref() != Some("already_known")
+                && i.due_at_ms <= now
+        })
+        .count();
+    (saved, due)
+}
+
 /// One small read for the extension and companion. Time is measured today,
 /// vocabulary and saves are current totals, due is episode review only.
 pub async fn personal_stats(
@@ -363,23 +387,16 @@ pub async fn personal_stats(
         .store
         .watch_review_scoped(
             &user,
-            crate::watch_review::ReviewScope::Language(&lang),
+            crate::watch_review::ReviewScope::PersonalStats(&lang),
         )
         .await?;
-    let now = now_ms();
-    let saved = items
+    let forms: Vec<_> = items
         .iter()
-        .filter(|i| crate::watch_review::is_saved(i))
-        .count();
-    let due = items
-        .iter()
-        .filter(|i| {
-            !i.dismissed
-                && i.state == "scheduled"
-                && i.feedback.as_deref() != Some("already_known")
-                && i.due_at_ms <= now
-        })
-        .count();
+        .filter_map(|i| i.learning_point.as_ref())
+        .flat_map(|p| p.forms.iter().cloned())
+        .collect();
+    let knowledge = state.store.review_knowledge(&user, &forms).await?;
+    let (saved, due) = personal_counts(items, &knowledge, now_ms());
     let known = if state.analyzers.get(&lang).is_some() {
         let p = projections(&state, &user, &lang).await?;
         Some(

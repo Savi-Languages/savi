@@ -331,7 +331,12 @@ impl InMemoryStore {
                 .as_ref()
                 .map_or(!hidden, |s| s.includes(item, hidden))
         });
-        if select.is_some() {
+        if select.is_some()
+            || matches!(
+                scope,
+                Some(crate::watch_review::ReviewScope::PersonalStats(_))
+            )
+        {
             return Ok(rows);
         }
         let known = memory_knowledge(&inner, user, &[]);

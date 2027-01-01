@@ -1,4 +1,4 @@
-use super::fixtures::{app, item, req};
+use super::fixtures::{app, app_with_store, item, req};
 use super::*;
 
 #[tokio::test]
@@ -123,6 +123,90 @@ async fn personal_stats_separate_bookmarks_from_due_and_omit_content() {
             .0,
         StatusCode::BAD_REQUEST
     );
+}
+
+async fn saved_and_due(store: Arc<dyn savi_cloud::store::Store>) {
+    use serde_json::{json, Value::Null};
+    let owner = format!("stats-{}", uuid::Uuid::new_v4());
+    let user = format!("Bearer dev:{owner}");
+    let id = uuid::Uuid::new_v4().to_string();
+    let mut row = item();
+    row["id"] = json!(id);
+    row["createdAtMs"] = json!(1);
+    row["dueAtMs"] = json!(2);
+    row["admittedAtMs"] = json!(1);
+    row["dismissed"] = json!(false);
+    row["bookmarked"] = json!(true);
+    row["learningPoint"] = json!({
+        "id":"stats-point", "term":"手間取る",
+        "meaning":"Took longer than expected", "forms":["手間取る","手間取った"]
+    });
+    // A second cue keeps its own schedule but shares the learning point.
+    // Known must suppress its due count even without feedback on that row.
+    let mut second = row.clone();
+    second["id"] = json!(uuid::Uuid::new_v4());
+    second["lineStartMs"] = json!(6000);
+    second["lineEndMs"] = json!(8000);
+    second["bookmarked"] = json!(false);
+    for entry in [row, second] {
+        let item = serde_json::from_value(entry).unwrap();
+        store.watch_review_save(&owner, item).await.unwrap();
+    }
+    let app = app_with_store(store, None);
+    let edit = format!("/v2/watch-review/{id}");
+    let path = "/v2/stats/personal?lang=ja&fromMs=0&toMs=86400000";
+    let saved = "/v2/watch-review?saved=true";
+    for (action, count, due) in [
+        ("", 1, 2),
+        ("already_known", 1, 0),
+        ("undo_known", 1, 2),
+        ("remove_bookmark", 0, 2),
+    ] {
+        if !action.is_empty() {
+            let body = json!({"rating":action,"actionId":uuid::Uuid::new_v4()});
+            let (status, data) = req(&app, &user, "PUT", &edit, body).await;
+            assert_eq!(status, StatusCode::OK, "{data}");
+        }
+        let (_, list) = req(&app, &user, "GET", saved, Null).await;
+        assert_eq!(list["items"].as_array().unwrap().len(), count);
+        let (status, data) = req(&app, &user, "GET", path, Null).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(data["saved"], count, "{action}");
+        assert_eq!(data["due"], due, "{action}");
+        assert!(!data.to_string().contains("手間"));
+    }
+
+    // Saved uses case-insensitive language subtags, never raw prefixes.
+    for tag in ["JA-JP", "jap", "es"] {
+        let mut row = item();
+        row["lang"] = json!(tag);
+        row["bookmarked"] = json!(true);
+        let (status, data) =
+            req(&app, &user, "POST", "/v2/watch-review", row).await;
+        assert_eq!(status, StatusCode::OK, "{data}");
+    }
+    let (_, data) = req(&app, &user, "GET", path, Null).await;
+    assert_eq!(data["saved"], 1);
+    assert_eq!(data["due"], 3);
+    let other = format!("Bearer dev:stats-{}", uuid::Uuid::new_v4());
+    let (_, data) = req(&app, &other, "GET", path, Null).await;
+    assert_eq!(data["saved"], 0);
+    assert_eq!(data["due"], 0);
+}
+
+#[tokio::test]
+async fn personal_stats_preserve_known_and_regional_saves() {
+    saved_and_due(Arc::new(InMemoryStore::default())).await;
+}
+
+#[cfg(feature = "postgres")]
+#[tokio::test]
+async fn postgres_personal_stats_preserve_known_and_regional_saves() {
+    let Some((_, store)) = super::postgres_state::migrated_test_store().await
+    else {
+        return;
+    };
+    saved_and_due(Arc::new(store)).await;
 }
 
 #[tokio::test]

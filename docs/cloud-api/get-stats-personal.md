@@ -31,11 +31,13 @@ sessions that started in the window, excluding `import:netflix:` estimates.
 
 - `known` counts lemmas in the Known bucket. It is `null` when the language
   has no analyzer.
-- `saved` counts saved items in the current language's review list. This
-  list filters out covered vocabulary, so the count can differ from the
-  [saved-items view](./get-watch-review.md#saved-items).
+- `saved` counts [saved items](./get-watch-review.md#saved-items) in the
+  language, including bookmarks for words the learner already knows.
 - `due` counts scheduled episode reviews due at the server's current time,
-  excluding dismissed items and those marked `already_known`.
+  excluding dismissed items, Known feedback and covered vocabulary.
+
+Both counts include regional subtags such as `ja-JP` for `ja`, regardless
+of case. Removing a bookmark does not cancel a scheduled review.
 
 An item can be both saved and due. The response contains aggregate values
 only. See [engagement](./get-stats-engagement.md) for time by activity.

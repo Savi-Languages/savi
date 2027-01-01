@@ -202,6 +202,10 @@ pub(in crate::store) async fn watch_review_scoped(
     scope: crate::watch_review::ReviewScope<'_>,
 ) -> anyhow::Result<Vec<crate::watch_review::WatchItem>> {
     let (id, fields) = scope.prefilter();
+    let stats_lang = match scope {
+        crate::watch_review::ReviewScope::PersonalStats(lang) => Some(lang),
+        _ => None,
+    };
     let rows = sqlx::query(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/src/watch_review_scoped.sql"
@@ -210,6 +214,7 @@ pub(in crate::store) async fn watch_review_scoped(
     .bind(id)
     .bind(r"\u0000")
     .bind(fields)
+    .bind(stats_lang)
     .persistent(false)
     .fetch_all(&store.pool)
     .await?;
@@ -236,6 +241,14 @@ pub(in crate::store) async fn watch_review_scoped(
     if items.is_empty() {
         return Ok(items);
     }
+    let ids: Vec<_> = items.iter().map(|i| i.id.clone()).collect();
+    let retired =
+        retired_ids(&mut *store.pool.acquire().await?, user, Some(&ids))
+            .await?;
+    items.retain(|item| !retired.contains(&item.id));
+    if stats_lang.is_some() {
+        return Ok(items);
+    }
     let forms: Vec<_> = items
         .iter()
         .filter_map(|i| i.learning_point.as_ref())
@@ -246,11 +259,6 @@ pub(in crate::store) async fn watch_review_scoped(
     } else {
         store.review_knowledge(user, &forms).await?
     };
-    let ids: Vec<_> = items.iter().map(|i| i.id.clone()).collect();
-    let retired =
-        retired_ids(&mut *store.pool.acquire().await?, user, Some(&ids))
-            .await?;
-    items.retain(|item| !retired.contains(&item.id));
     crate::review_pipeline::filter_known(&mut items, &known);
     items.sort_by(|a, b| {
         a.due_at_ms.cmp(&b.due_at_ms).then_with(|| a.id.cmp(&b.id))
