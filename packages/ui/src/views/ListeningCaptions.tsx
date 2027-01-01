@@ -9,37 +9,59 @@ const options = [
   { value: "hints", label: "Unfamiliar words" },
   { value: "fade", label: "Progressive" },
 ] as const;
+const delays = [
+  { value: "line", label: "By line" },
+  { value: "500", label: "0.5 s" },
+  { value: "1000", label: "1 s" },
+  { value: "2000", label: "2 s" },
+] as const;
 type Mode = (typeof options)[number]["value"];
+type Delay = (typeof delays)[number]["value"];
 type Counters = { reveals: number; exits: number };
-export function useCaptionMode(scope: string) {
-  const key = "soak.captions.v1." + scope;
-  const [state, set] = useState<{ key: string; mode: Mode }>();
-  const [counts, count] = useState<{ key: string; data: Counters }>();
-  const data = counts?.key === key ? counts.data : { reveals: 0, exits: 0 };
-  const mode = useMemo<Mode>(() => {
-    if (state?.key === key) return state.mode;
+
+function useCaptionChoice<T extends string>(
+  key: string,
+  choices: readonly { value: T }[],
+  fallback: NoInfer<T>,
+) {
+  const [state, set] = useState<{ key: string; value: T }>();
+  const value = useMemo(() => {
+    if (state?.key === key) return state.value;
     try {
       const saved = localStorage.getItem(key);
-      return options.find((o) => o.value === saved)?.value ?? "full";
+      return choices.find((o) => o.value === saved)?.value ?? fallback;
     } catch {
-      return "full";
+      return fallback;
     }
-  }, [state, key]);
-  function choose(mode: Mode) {
-    set({ key, mode });
+  }, [state, key, choices, fallback]);
+  function choose(next: T) {
+    set({ key, value: next });
     try {
-      localStorage.setItem(key, mode);
+      localStorage.setItem(key, next);
     } catch {
       /* Session only. */
     }
   }
+  return [value, choose] as const;
+}
+
+export function useCaptionMode(scope: string) {
+  const key = "soak.captions.v1." + scope;
+  const [mode, choose] = useCaptionChoice(key, options, "full");
+  const [delay, chooseDelay] = useCaptionChoice(
+    "soak.captionDelay.v1." + scope,
+    delays,
+    "line",
+  );
+  const [counts, count] = useState<{ key: string; data: Counters }>();
+  const data = counts?.key === key ? counts.data : { reveals: 0, exits: 0 };
   function record(action: keyof Counters) {
     count((old) => {
       const value = old?.key === key ? old.data : { reveals: 0, exits: 0 };
       return { key, data: { ...value, [action]: value[action] + 1 } };
     });
   }
-  return { scope, mode, choose, record, data };
+  return { scope, mode, choose, delay, chooseDelay, record, data };
 }
 type Control = ReturnType<typeof useCaptionMode>;
 
@@ -54,11 +76,26 @@ export function CaptionOptions({ control }: { control: Control }) {
         value={control.mode}
         onChange={control.choose}
       />
+      {control.mode === "later" && (
+        <>
+          <strong>Reveal after</strong>
+          <ChoiceGroup
+            label="Caption delay"
+            kind="filter"
+            options={delays}
+            value={control.delay}
+            onChange={control.chooseDelay}
+          />
+        </>
+      )}
       <small>
         {
           {
             full: "Show the complete line.",
-            later: "Reveal each line just past halfway.",
+            later:
+              control.delay === "line"
+                ? "Reveal each line just past halfway."
+                : "Short lines appear sooner to leave time to read.",
             hints:
               "Hide known words. Keep the full line when evidence is missing.",
             fade: "Start with the full line, then hide known words.",
@@ -84,6 +121,7 @@ export function caption(
   line: SidecarLine,
   now: number,
   tokens?: AnnotatedToken[],
+  delay: Delay = "line",
 ) {
   const full = line.text;
   const span = line.endMs - line.startMs;
@@ -95,8 +133,15 @@ export function caption(
     now >= line.endMs
   )
     return full;
-  const progress = Math.max(0, now - line.startMs) / span;
-  if (mode === "later") return progress < 0.6 ? "" : full;
+  const elapsed = Math.max(0, now - line.startMs);
+  const progress = elapsed / span;
+  if (mode === "later") {
+    if (delay === "line") return progress < 0.6 ? "" : full;
+    // Leave half a second to read, or 40% of a short cue. Media time
+    // naturally follows pauses, replays, seeking and speed changes.
+    const latest = Math.max(span * 0.6, span - 500);
+    return elapsed < Math.min(Number(delay), latest) ? "" : full;
+  }
   if (!tokens?.length || tokens.map((t) => t.text).join("") !== full)
     return full;
   const words = tokens.filter((t) => t.lemma && t.reportable !== false);
@@ -125,6 +170,7 @@ export function ListeningCaptions({
   control,
   translation,
   read,
+  replay,
 }: {
   line: SidecarLine;
   now: number;
@@ -133,6 +179,7 @@ export function ListeningCaptions({
   control: Control;
   translation?: string;
   read: () => void;
+  replay?: () => void;
 }) {
   const [revealed, show] = useState(false);
   const revealedLine = useRef<HTMLParagraphElement>(null);
@@ -142,7 +189,7 @@ export function ListeningCaptions({
   useLayoutEffect(() => {
     if (revealed) revealedLine.current?.focus();
   }, [revealed]);
-  const prompt = caption(control.mode, line, now, tokens);
+  const prompt = caption(control.mode, line, now, tokens, control.delay);
   const full = prompt === line.text || revealed;
   if (control.mode === "full")
     return (
@@ -175,6 +222,20 @@ export function ListeningCaptions({
         </button>
       )}
       <button onClick={read}>Open transcript</button>
+      {replay && (
+        <button
+          type="button"
+          onClick={() => {
+            // Rewinding hides even an automatically revealed line. Keep
+            // this cue visible until a seek, track or cue change.
+            if (!full) control.record("reveals");
+            show(true);
+            replay();
+          }}
+        >
+          Replay with full text
+        </button>
+      )}
     </div>
   );
 }

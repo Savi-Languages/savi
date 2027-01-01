@@ -57,6 +57,7 @@ interface PlayerLayoutOptions {
     | "titleForView"
     | "showLabelForView"
     | "lineToReplay"
+    | "replayLine"
     | "captionTranslation"
     | "displayAnnotations"
   >;
@@ -159,6 +160,7 @@ export function renderPlayerLayout({
     titleForView,
     showLabelForView,
     lineToReplay,
+    replayLine,
     captionTranslation,
     displayAnnotations,
   } = studyActions;
@@ -347,6 +349,11 @@ export function renderPlayerLayout({
                 translation={captionTranslation}
                 lang={sourceLang}
                 read={() => setListen(false)}
+                replay={
+                  preview || audioBlocked || previewBusy
+                    ? undefined
+                    : () => replayLine(lineToReplay)
+                }
               />
             )}
           </Listening>

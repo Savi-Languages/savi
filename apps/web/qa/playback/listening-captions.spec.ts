@@ -19,6 +19,12 @@ test("listening captions use an explicit mode and a keyboard reveal", async ({
     "true",
   );
   await group.getByRole("button", { name: "Delayed" }).click();
+  const intervals = page.getByRole("group", { name: "Caption delay" });
+  await expect(btn("By line")).toHaveAttribute("aria-pressed", "true");
+  const half = intervals.getByRole("button", { name: "0.5 s" });
+  await half.press("Enter");
+  await expect(half).toHaveAttribute("aria-pressed", "true");
+  await expect(intervals).toBeInViewport();
   await page.keyboard.press("Escape");
   await btn("Reveal line").focus();
   await page.keyboard.press("Enter");
@@ -63,6 +69,53 @@ test("listening captions use an explicit mode and a keyboard reveal", async ({
   await expect(
     page.getByText(/1 manual reveal\b.*1 switch to Read/),
   ).toBeVisible();
+  await expect(half).toHaveAttribute("aria-pressed", "true");
+  await page.reload();
+  await btn("Player settings").click();
+  await page
+    .locator("summary")
+    .filter({ hasText: "Transcript display" })
+    .click();
+  await expect(half).toHaveAttribute("aria-pressed", "true");
+  await btn("Full").click();
+  await expect(intervals).toHaveCount(0);
+});
+
+test("full replay stays with the current cue and clears on seek", async ({
+  page,
+}, info) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/qa/reading.html?wordDialog=episode&httpAudio=long");
+  const btn = (name: string) => page.getByRole("button", { name, exact: true });
+  await btn("Player settings").click();
+  await page
+    .locator("summary")
+    .filter({ hasText: "Transcript display" })
+    .click();
+  await btn("Delayed").click();
+  const delay = page.getByRole("group", { name: "Caption delay" });
+  await delay.getByRole("button", { name: "2 s" }).click();
+  await delay.scrollIntoViewIfNeeded();
+  await page.screenshot({
+    path: info.outputPath("reveal-after.png"),
+    animations: "disabled",
+  });
+  await page.keyboard.press("Escape");
+  await btn("Listen").click();
+  const cue = page.locator(".book-listen p[lang]");
+  await expect(btn("Reveal line")).toBeVisible();
+  const replay = btn("Replay with full text");
+  await replay.press("Enter");
+  await expect(cue).toHaveText("猫。");
+  const audio = page.locator("audio").first();
+  await waitForAudioProgress(audio);
+  await replay.click();
+  await expect(cue).toHaveText("猫。");
+  await expect(btn("Reveal line")).toHaveCount(0);
+  await expect(audio).toHaveJSProperty("paused", true, { timeout: 15_000 });
+  await page.getByRole("slider", { name: "Seek" }).press("Home");
+  await expect(btn("Reveal line")).toBeVisible();
+  await expect(cue).toHaveCount(0);
 });
 
 test("Only choosing Read counts and reload keeps only the mode", async ({

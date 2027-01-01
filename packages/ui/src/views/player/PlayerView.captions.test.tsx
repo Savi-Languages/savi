@@ -46,6 +46,46 @@ it("counts departures from assisted Listen without grading", async () => {
   expect(playerMocks.state.enqueued).toEqual([]);
 });
 
+it("replays one cue in full without changing caption mode", async () => {
+  playerMocks.state.lineCount = 3;
+  playerMocks.state.introMs = 0;
+  const { container, media } = await mount();
+  act(() => media.metadata());
+  click("Listen");
+  await select("Delayed");
+  await flush();
+  act(() => media.at(12.8));
+  const listen = within(container.querySelector<HTMLElement>(".book-listen")!);
+  expect(listen.getByText("line 1")).toBeTruthy();
+  click("Replay with full text");
+  await flush();
+  expect(media.m.currentTime).toBe(10);
+  expect(media.m.paused).toBe(false);
+  act(() => media.at(10.5));
+  expect(listen.getByText("line 1")).toBeTruthy();
+  click("Replay with full text");
+  await flush();
+  expect(media.m.currentTime).toBe(10);
+  act(() => media.at(10.5));
+  fireEvent.change(screen.getByRole("slider", { name: "Seek" }), {
+    target: { value: "10000" },
+  });
+  await flush();
+  expect(listen.queryByText("line 1")).toBeNull();
+  expect(listen.getByText("Reveal line")).toBeTruthy();
+  click("Replay with full text");
+  await flush();
+  expect(listen.getByText("line 1")).toBeTruthy();
+  act(() => media.at(14.1));
+  expect(media.m.paused).toBe(true);
+  act(() => media.at(20.1));
+  expect(listen.queryByText("line 1")).toBeNull();
+  expect(listen.getByText("Reveal line")).toBeTruthy();
+  await options();
+  expect(screen.getByText(/1 manual reveal\b/)).toBeTruthy();
+  expect(playerMocks.state.enqueued).toEqual([]);
+});
+
 it("uses the selected caption language for heard text", async () => {
   playerMocks.state.lineCount = 3;
   const source = await import("../../lib/audioSource");

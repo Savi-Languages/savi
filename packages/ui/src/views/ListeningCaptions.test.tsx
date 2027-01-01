@@ -77,6 +77,68 @@ it("hides known words in order and restores them after a seek", () => {
   expect(caption("fade", line, 2000, all)).toBe(line.text);
   expect(caption("fade", line, 1150, all)).toBe(line.text);
 });
+it("bounds the delay to the cue on pause, seek and replay", () => {
+  const longer = { ...line, endMs: 6000 };
+  const show = (now: number) =>
+    caption("later", longer, now, undefined, "2000");
+  expect([show(2999), show(2999), show(3000), show(1050)]).toEqual([
+    "",
+    "",
+    line.text,
+    "",
+  ]);
+  expect(caption("later", line, 1599, undefined, "2000")).toBe("");
+  expect(caption("later", line, 1600, undefined, "2000")).toBe(line.text);
+  const middle = { ...line, endMs: 3000 };
+  expect(caption("later", middle, 2499, undefined, "2000")).toBe("");
+  expect(caption("later", middle, 2500, undefined, "2000")).toBe(line.text);
+  expect(caption("later", longer, 2000, undefined, "1000")).toBe(line.text);
+  expect(caption("full", longer, 1000, undefined, "2000")).toBe(line.text);
+});
+
+it("lets each learner time the reveal and keeps Full as an override", () => {
+  function View({ scope, now }: { scope: string; now: number }) {
+    const control = useCaptionMode(scope);
+    return (
+      <>
+        <CaptionOptions control={control} />
+        <ListeningCaptions
+          control={control}
+          lang="ja"
+          line={line}
+          now={now}
+          read={vi.fn()}
+        />
+      </>
+    );
+  }
+  const button = (name: string) => screen.getByRole("button", { name });
+  const first = render(<View scope="a-ja" now={1500} />);
+  fireEvent.click(button("Delayed"));
+  expect(screen.queryByText(line.text)).toBeNull();
+  fireEvent.click(button("0.5 s"));
+  expect(screen.getByText(line.text)).toBeTruthy();
+  first.rerender(<View scope="a-ja" now={1499} />);
+  expect(screen.queryByText(line.text)).toBeNull();
+  first.unmount();
+  const next = render(<View scope="a-ja" now={1500} />);
+  expect(button("0.5 s").getAttribute("aria-pressed")).toBe("true");
+  expect(screen.getByText(line.text)).toBeTruthy();
+  next.rerender(<View scope="b-ja" now={1100} />);
+  expect(button("Full").getAttribute("aria-pressed")).toBe("true");
+  fireEvent.click(button("Delayed"));
+  expect(button("By line").getAttribute("aria-pressed")).toBe("true");
+  next.rerender(<View scope="a-ja" now={1100} />);
+  expect(button("0.5 s").getAttribute("aria-pressed")).toBe("true");
+  fireEvent.click(button("Full"));
+  expect(screen.getByText(line.text)).toBeTruthy();
+  expect(screen.queryByText("0.5 s")).toBeNull();
+  next.unmount();
+  render(<View scope="a-ja" now={1100} />);
+  expect(screen.getByText(line.text)).toBeTruthy();
+  expect(button("Full").getAttribute("aria-pressed")).toBe("true");
+});
+
 it("keeps a manual reveal with its learner even in the same mode", () => {
   function View({ user }: { user: string }) {
     const control = useCaptionMode(user);
