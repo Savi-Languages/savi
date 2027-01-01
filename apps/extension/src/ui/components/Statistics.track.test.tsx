@@ -8,7 +8,11 @@ jest.mock('react-i18next', () => ({
             key === 'settings.subtitleTrackChoice' ? 'Track ' + args?.trackNumber : key,
     }),
 }));
-jest.mock('@/savi/watch-review/PersonalStats', () => () => <button>Personal stats</button>);
+jest.mock('@/savi/watch-review/PersonalStats', () => {
+    return function PersonalStats() {
+        return <button>Personal stats</button>;
+    };
+});
 jest.mock('@/lib/settings', () => ({ dictionaryTrackEnabled: () => true }));
 jest.mock('@/lib/dictionary-statistics', () => ({
     processDictionaryStatisticsSnapshot: (value?: { snapshots: unknown[] }) => value?.snapshots ?? [],
