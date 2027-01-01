@@ -136,6 +136,7 @@ export default function ReviewCardDetails({
         )
           return;
         if (
+          kanjiFirst &&
           r.source === "savi" &&
           !r.instructions?.trim() &&
           needsPassageExplanation(item, studyContext)

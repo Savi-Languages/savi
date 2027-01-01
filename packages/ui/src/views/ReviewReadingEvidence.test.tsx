@@ -2,6 +2,9 @@
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import ReviewCardDetails from "./ReviewCardDetails";
+import { api } from "../lib/instances";
+import * as study from "../lib/studyApi";
+import * as words from "../lib/wordExamples";
 import { readCardDisplay } from "../lib/reviewCard";
 import type { WatchReviewItem } from "../lib/watchReview";
 
@@ -44,8 +47,54 @@ function details(reading?: string, offset = line.lastIndexOf("明日")) {
 }
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   vi.resetAllMocks();
 });
+
+it.each(["reader", "episode", "mixed"])(
+  "reserves automatic passage examples for a verified %s selection",
+  async (mode) => {
+    vi.spyOn(study, "studyApi").mockReturnValue(api);
+    const examples = vi.spyOn(words, "loadWordExamples").mockResolvedValue({
+      examples: [],
+      explanation: "First occurrence only",
+    });
+    load.mockResolvedValue({ source: "savi", html, media: {}, enriched: true });
+    const selected = {
+      text: "明日",
+      offset: line.indexOf("明日"),
+      reading: "あした",
+    };
+    const renderChoice = (occurrence: typeof selected) => (
+      <ReviewCardDetails
+        item={item}
+        kanjiFirst={mode === "reader"}
+        episodeCard={mode === "episode"}
+        insideSheet={mode === "mixed"}
+        studyContext={"前の行\n[SELECTED LINE]\n次の行"}
+        display={{ ...readCardDisplay(), screenshot: false, kanji: false }}
+        occurrence={occurrence}
+      />
+    );
+    const { rerender } = render(renderChoice(selected));
+    if (mode === "reader") {
+      await screen.findByText("First occurrence only");
+      expect(examples).toHaveBeenCalledWith(item, expect.any(String), selected);
+    } else {
+      await screen.findByText("アシタ");
+      expect(examples).not.toHaveBeenCalled();
+    }
+    rerender(
+      renderChoice({
+        ...selected,
+        reading: "あす",
+        offset: line.lastIndexOf("明日"),
+      }),
+    );
+    expect(screen.queryByText("First occurrence only")).toBeNull();
+    expect(screen.queryByText("Pitch for ashita")).toBeNull();
+  },
+);
 
 it("retains details for a matching reading after an emoji", async () => {
   load.mockResolvedValue({ source: "anki", html, media: {}, enriched: true });
