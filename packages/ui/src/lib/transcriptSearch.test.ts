@@ -99,6 +99,32 @@ it("uses lemmas, readings, saved translations and current knowledge", () => {
   expect(searchPassages([unassessed], "雨", new Set())).toHaveLength(0);
 });
 
+it("keeps rain out of train in saved translations", () => {
+  const translations = [
+    "The train arrived.",
+    "It rained heavily.",
+    "A train in the rain.",
+    "The forecast calls for “Rain!”",
+    "A grain of salt.",
+    "It came by train, rain or shine.",
+  ];
+  const rows = translations.map((translation, i) =>
+    indexPassage({ text: "例文" }, i, "ja", undefined, translation),
+  );
+  expect(searchPassages(rows, "rain").map((hit) => hit.index)).toEqual([
+    1, 2, 3, 5,
+  ]);
+  expect(searchPassages(rows, "train").map((hit) => hit.index)).toEqual([
+    0, 2, 5,
+  ]);
+});
+
+it("retains direct snippets and unspaced translations", () => {
+  const row = indexPassage({ text: "A train" }, 0, "en", undefined, "今は大雨");
+  expect(searchPassages([row], "rain")[0].match).toBe("Text");
+  expect(searchPassages([row], "大雨")[0].match).toBe("Translation");
+});
+
 it("keeps imported readings when analyzer coverage is partial", () => {
   const row = indexPassage(
     {

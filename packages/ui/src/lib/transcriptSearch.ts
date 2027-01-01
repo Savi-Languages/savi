@@ -231,6 +231,20 @@ export function searchPassages(
   const parts = needle.split(/…|\.{3}/u).map((s) => s.trim());
   const pattern = parts.length > 1 && parts.every(Boolean);
   const { forms, japanese } = conjugations(needle);
+  const latin = /^\p{Script=Latin}/u.test(needle);
+  // An English translation is a meaning hint. Keep prefixes ("rained")
+  // without matching inside "train". Original text, readings and scripts
+  // without spaces still support fragments anywhere in the line.
+  function inTranslation(value: string) {
+    let at = value.indexOf(needle);
+    while (at >= 0) {
+      if (!latin || at === 0) return true;
+      const before = value.slice(Math.max(0, at - 2), at);
+      if (!/[\p{Script=Latin}\p{M}\p{N}]$/u.test(before)) return true;
+      at = value.indexOf(needle, at + 1);
+    }
+    return false;
+  }
   function match(line: Passage): Form | undefined {
     if (!needle || line.surface.includes(needle)) return "Text";
     if (pattern) {
@@ -260,7 +274,7 @@ export function searchPassages(
       for (const form of japanese)
         if (line.surface.includes(form)) return "Base form";
     }
-    if (line.translated.includes(needle)) return "Translation";
+    if (inTranslation(line.translated)) return "Translation";
   }
   const results: PassageMatch[] = [];
   for (const line of lines) {
