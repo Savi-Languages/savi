@@ -73,8 +73,8 @@ jobs:
       ${{ inputs.browser_probe && 'browser diagnostic' || 'mobile review' }}
       (Chromium + WebKit, shard ${{ matrix.shard }}/12)
     runs-on: ubuntu-latest
-    # Slow Ubuntu mirrors can consume most of a manual run before the
-    # browsers start. Keep the same Playwright time limit for every run.
+    # Manual verification allows for slow mirrors and long tablet shards.
+    # Keep the push budget and individual case timeouts unchanged.
     timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 30 || 15 }}
     strategy:
       fail-fast: false
@@ -98,7 +98,11 @@ jobs:
           BROWSER_PROBE: ${{ inputs.browser_probe }}
         run: |
           ARGS="--shard=${{ matrix.shard }}/12 --workers=1"
-          ARGS="$ARGS --global-timeout=660000"
+          suite_ms=660000
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            suite_ms=900000
+          fi
+          ARGS="$ARGS --global-timeout=$suite_ms"
           if [ "$BROWSER_PROBE" = "true" ]; then
             pnpm test:mobile qa/reading/reading-playback-tools.spec.ts $ARGS
           else
