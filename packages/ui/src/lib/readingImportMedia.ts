@@ -191,12 +191,16 @@ export async function transcribeReadingAudio(
     );
   signal.throwIfAborted();
   onProgress("Decoding audio on this device…");
+  signal.throwIfAborted();
   const Decoder = browserAudioDecoder();
   if (!Decoder || typeof Worker === "undefined") {
     throw Error("Add a transcript to import audio in this browser.");
   }
-  const context = new Decoder(1, 1, 16000),
-    decoded = await context.decodeAudioData(await file.arrayBuffer());
+  const bytes = await file.arrayBuffer();
+  signal.throwIfAborted();
+  const context = new Decoder(1, 1, 16000);
+  const decoded = await context.decodeAudioData(bytes);
+  signal.throwIfAborted();
   if (decoded.duration > 90 * 60)
     throw Error("Transcribe chapters shorter than 90 minutes.");
   const mono = new Float32Array(decoded.length);
@@ -211,8 +215,19 @@ export async function transcribeReadingAudio(
     { type: "module" },
   );
   const result = await new Promise<Transcript>((resolve, reject) => {
-    const abort = () => {
+    let closed = false;
+    let slow: ReturnType<typeof setTimeout>;
+    const finish = () => {
+      if (closed) return;
+      closed = true;
+      clearTimeout(slow);
+      signal.removeEventListener("abort", abort);
+      worker.onmessage = null;
+      worker.onerror = null;
       worker.terminate();
+    };
+    const abort = () => {
+      finish();
       reject(
         new DOMException(
           "Import paused. You can retry from the saved files.",
@@ -221,10 +236,23 @@ export async function transcribeReadingAudio(
       );
     };
     signal.addEventListener("abort", abort, { once: true });
-    const finish = () => {
-      signal.removeEventListener("abort", abort);
-      worker.terminate();
+    const progress = (message: string) => {
+      if (closed) return;
+      try {
+        onProgress(message);
+      } catch (error) {
+        finish();
+        reject(error);
+      }
     };
+    slow = setTimeout(
+      () =>
+        progress(
+          "This is taking longer than usual. Keep this page open or cancel " +
+            "and try a smaller model or add a transcript file.",
+        ),
+      30000,
+    );
     worker.onerror = (e) => {
       finish();
       reject(transcriptionWorkerError(e.message));
@@ -238,10 +266,10 @@ export async function transcribeReadingAudio(
         finish();
         reject(transcriptionWorkerError(String(m.error ?? "")));
       } else if (m.type === "transcribing")
-        onProgress("Transcribing on this device… Keep this page open.");
+        progress("Transcribing on this device… Keep this page open.");
       else if (m.type === "download") {
         const p = m.progress;
-        onProgress(
+        progress(
           p.status === "progress"
             ? `Downloading ${p.file ?? "model"} · ` +
                 `${Math.round(p.progress ?? 0)}%`
@@ -251,8 +279,15 @@ export async function transcribeReadingAudio(
         );
       }
     };
-    onProgress("Loading the on-device transcription model…");
-    worker.postMessage({ audio: mono, lang, model }, [mono.buffer]);
+    progress("Loading the on-device transcription model…");
+    if (closed) return;
+    try {
+      worker.postMessage({ audio: mono, lang, model }, [mono.buffer]);
+    } catch (error) {
+      finish();
+      reject(error);
+    }
   });
+  signal.throwIfAborted();
   return readingFromTranscript(result, file.name, lang);
 }
