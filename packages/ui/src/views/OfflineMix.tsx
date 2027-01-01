@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useLibraryRevision } from "../lib/libraryRevision";
+import { mixListening } from "../lib/offlineMixListening";
 import MixScene from "./MixScene";
 import {
   createPlaybackAudio,
@@ -100,6 +101,8 @@ export default function OfflineMix({
   );
   const [error, fail] = useState("");
   const [unsaved, setUnsaved] = useState(false);
+  const [timeLost, setTimeLost] = useState(false);
+  const listening = useRef<ReturnType<typeof mixListening>>(undefined);
   const [playing, setPlaying] = useState(false);
   const playIntent = useRef(false);
   function run(next: boolean) {
@@ -218,6 +221,7 @@ export default function OfflineMix({
   }
   const index = position.index;
   function move(to: number) {
+    listening.current?.stop();
     finish(false);
     fail("");
     if (to >= mix.clips.length) {
@@ -246,6 +250,7 @@ export default function OfflineMix({
         return true;
       } catch {
         ended = true;
+        listening.current?.stop();
         run(false);
         current?.pause();
         close();
@@ -255,6 +260,7 @@ export default function OfflineMix({
     const handleError = () => {
       if (!active()) return;
       ended = true;
+      listening.current?.stop();
       setReady(false);
       start.current = undefined;
       run(false);
@@ -273,6 +279,7 @@ export default function OfflineMix({
       } catch {
         if (permitted()) {
           ended = true;
+          listening.current?.stop();
           current?.pause();
           unavailable(copy);
         }
@@ -302,6 +309,8 @@ export default function OfflineMix({
       if (!native && player.src !== url) player.src = url;
       current = player;
       audio.current = player;
+      const session = mixListening(player, clip, lang, () => setTimeLost(true));
+      listening.current = session;
       const complete = () => {
         if (!permitted()) return;
         ended = true;
@@ -311,6 +320,8 @@ export default function OfflineMix({
       let checkingResume = false;
       const sample = (pausing: boolean) => {
         if (checkingResume || !playIntent.current || !permitted()) return;
+        if (pausing) session.stop();
+        else session.sample();
         const ms = Math.round(player.currentTime * 1000);
         if (ms >= clip.end) {
           complete();
@@ -343,6 +354,7 @@ export default function OfflineMix({
         if (!player.paused && !player.ended && permitted()) {
           started = true;
           if (!playIntent.current) void recheck();
+          session.start();
           run(true);
         }
       };
@@ -365,6 +377,7 @@ export default function OfflineMix({
             if (player.ended || (checkingResume && moved))
               player.currentTime = cursor / 1000;
             checkingResume = false;
+            session.start();
             void player.play().then(
               () => {
                 started = true;
@@ -398,6 +411,8 @@ export default function OfflineMix({
       player.addEventListener("pause", onPause);
       player.addEventListener("error", handleError);
       detach = () => {
+        session.dispose();
+        listening.current = undefined;
         window.removeEventListener("focus", onFocus);
         player.removeEventListener("timeupdate", tick);
         player.removeEventListener("ended", onEnded);
@@ -423,7 +438,7 @@ export default function OfflineMix({
       if (native) disposePlaybackAudio(current);
       else current?.pause();
     };
-  }, [clip, copy, index, mix, owner, attempt]);
+  }, [clip, copy, index, mix, owner, lang, attempt]);
   useEffect(() => {
     if (playing && !copy) run(false);
   }, [playing, copy]);
@@ -472,6 +487,9 @@ export default function OfflineMix({
           <p>{local.failed} unavailable downloads excluded.</p>
         )}
         {error && <p role="alert">{error}</p>}
+        {timeLost && (
+          <p role="alert">Some listening time could not be saved.</p>
+        )}
         {unsaved && (
           <p role="alert">No room to store this mix. Keep this window open.</p>
         )}
@@ -512,8 +530,7 @@ export default function OfflineMix({
                 onChange={(e) => {
                   const offset = e.currentTarget.valueAsNumber;
                   store({ mix, position: { index, offset } });
-                  if (ready && audio.current)
-                    audio.current.currentTime = (clip.start + offset) / 1000;
+                  if (ready) listening.current?.seek(clip.start + offset);
                 }}
               />
             </label>

@@ -11,6 +11,9 @@ import {
 import OfflineMix from "./OfflineMix";
 import { configurePlaybackElement } from "../lib/playbackElement";
 import { bumpLibrary } from "../lib/libraryRevision";
+import { queue } from "../lib/instances";
+import { selfAudio } from "../lib/selfAudio";
+import type { EngagementSessionPayload } from "../lib/types";
 import {
   checkMix,
   copies,
@@ -109,8 +112,97 @@ afterEach(() => {
   configurePlaybackElement(null);
   vi.unstubAllGlobals();
   vi.clearAllMocks();
+  vi.restoreAllMocks();
   vi.mocked(checkMix).mockReset();
   localStorage.clear();
+});
+
+function recordTime() {
+  let now = 1000;
+  vi.spyOn(performance, "now").mockImplementation(() => now);
+  vi.spyOn(Date, "now").mockImplementation(() => 1800000000000 + now);
+  const scope = JSON.stringify(["https://fixture.invalid", "qa"]);
+  vi.spyOn(queue, "currentOwner").mockReturnValue("qa");
+  vi.spyOn(queue, "currentScope").mockReturnValue(scope);
+  const save = vi
+    .spyOn(queue, "enqueue")
+    .mockResolvedValue({} as Awaited<ReturnType<typeof queue.enqueue>>);
+  const release = vi.fn();
+  const hold = vi.spyOn(selfAudio, "hold").mockReturnValue(release);
+  const advance = (ms: number, position: number) => {
+    now += ms;
+    act(() => {
+      browser.currentTime = position;
+      browser.dispatchEvent(new Event("timeupdate"));
+    });
+  };
+  return { save, scope, advance, hold, release };
+}
+
+it("excludes seeks, pauses and skips from listening time", async () => {
+  const { save, scope, advance, hold, release } = recordTime();
+  restore([clip, next]);
+  open();
+  await start();
+  advance(600, 1.6);
+  fireEvent.change(seek(), { target: { value: "2300" } });
+  advance(300, 3.6);
+  fireEvent.click(button("Pause mix"));
+  advance(8000, 3.6);
+  fireEvent.click(button("Skip"));
+  await start();
+  advance(400, 5.4);
+  fireEvent.click(button("Skip"));
+  await screen.findByText("Mix complete");
+  const ids = new Set<string>();
+  const durations = save.mock.calls.map(([kind, raw, options]) => {
+    const session = raw as EngagementSessionPayload;
+    expect(kind).toBe("session");
+    expect(session).toMatchObject({
+      kind: "relisten",
+      lang: "ja",
+      source: "relisten:Offline mix",
+    });
+    expect(options).toEqual({ id: session.id, owner: "qa", scope });
+    expect(JSON.stringify(raw)).not.toMatch(/fixture|猫|blob:|synthetic/i);
+    ids.add(session.id);
+    return session.engagedMs;
+  });
+  expect(durations.reduce((sum, n) => sum + n, 0)).toBe(1300);
+  expect(ids.size).toBe(durations.length);
+  expect(hold).toHaveBeenCalledTimes(2);
+  expect(release).toHaveBeenCalledTimes(2);
+});
+
+it("does not count stalls or duplicate page and clip endings", async () => {
+  const { save, advance } = recordTime();
+  const view = open();
+  await start();
+  advance(5000, 1);
+  advance(120, 1.12);
+  act(() => window.dispatchEvent(new Event("pagehide")));
+  act(() => window.dispatchEvent(new Event("pagehide")));
+  advance(5000, 4.5);
+  act(() => browser.dispatchEvent(new Event("ended")));
+  view.unmount();
+  expect(
+    save.mock.calls.map(
+      ([, value]) => (value as EngagementSessionPayload).engagedMs,
+    ),
+  ).toEqual([120, 2880]);
+});
+
+it("warns when local listening credit could not be queued", async () => {
+  const { save, advance } = recordTime();
+  save.mockRejectedValueOnce(new Error("Full"));
+  open();
+  await start();
+  advance(120, 1.12);
+  fireEvent.click(button("Pause mix"));
+  expect((await screen.findByRole("alert")).textContent).toMatch(
+    /listening time/i,
+  );
+  expect(JSON.parse(localStorage.getItem(key)!).position.offset).toBe(120);
 });
 
 it("saves a ten-minute target across restarts", async () => {

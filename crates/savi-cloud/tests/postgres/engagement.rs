@@ -2,6 +2,52 @@ use super::fixtures::connect;
 use super::*;
 
 #[tokio::test]
+async fn offline_mix_retries_credit_only_listened_milliseconds() {
+    use savi_core::engagement::{ActivityKind, EngagementSession};
+
+    let Some(store) = connect().await else {
+        eprintln!("DATABASE_URL unset — skipping offline mix Postgres test");
+        return;
+    };
+    let user = format!("itest-mix-{}", uuid::Uuid::new_v4());
+    let base = 1_753_189_200_000i64;
+    // Mirror the mix player's synthetic seek, pause and skip. Neither the
+    // eight-second pause nor the jumped-over dialogue belongs in the total.
+    let mut blocks = Vec::new();
+    for (offset, ms) in [(0, 600), (600, 300), (8900, 400)] {
+        let mut block = EngagementSession::new(
+            ActivityKind::Relisten,
+            "ja",
+            ms,
+            Some("relisten:Offline mix".to_string()),
+        );
+        block.started_at_ms = base + offset;
+        block.ended_at_ms = base + offset + ms;
+        blocks.push(block);
+    }
+    for expected in [1, 0] {
+        for block in &blocks {
+            let batch = EventBatch {
+                sessions: vec![block.clone()],
+                ..Default::default()
+            };
+            assert_eq!(
+                store.ingest(&user, batch).await.unwrap().stored,
+                expected
+            );
+        }
+    }
+    let rows = store
+        .sessions_rolled_up(&user, Some("ja"), base, base + 900_000, 900_000)
+        .await
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].engaged_ms, 1300);
+    assert_eq!(rows[0].source.as_deref(), Some("relisten:Offline mix"));
+    store.purge_user_events_and_projection(&user).await.unwrap();
+}
+
+#[tokio::test]
 async fn session_speech_stats_roundtrip_on_real_postgres() {
     // 0011's columns: ingest a session WITH speech stats and one without;
     // both must come back exactly, NULLs staying NULL.

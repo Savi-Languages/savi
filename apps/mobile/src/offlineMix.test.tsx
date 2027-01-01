@@ -7,6 +7,8 @@ import { nativeAudio } from "./nativeAudio";
 import { configurePlaybackElement } from "@ui/lib/playbackElement";
 import OfflineMix from "@ui/views/OfflineMix";
 import { mixStorage, plan } from "@ui/lib/offlineMix";
+import { queue } from "@ui/lib/instances";
+import type { EngagementSessionPayload } from "@ui/lib/types";
 
 vi.mock("@ui/lib/offlineMix", async (original) => ({
   ...(await original<typeof import("@ui/lib/offlineMix")>()),
@@ -22,6 +24,13 @@ vi.mock("@ui/lib/watchReview", () => ({ watchReviewRequest: vi.fn() }));
 
 it("loads, resumes and advances a mix through the native adapter", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  let elapsed = 0;
+  vi.spyOn(performance, "now").mockImplementation(() => elapsed);
+  vi.spyOn(queue, "currentOwner").mockReturnValue("qa");
+  vi.spyOn(queue, "currentScope").mockReturnValue('["local","qa"]');
+  const enqueue = vi
+    .spyOn(queue, "enqueue")
+    .mockResolvedValue({} as Awaited<ReturnType<typeof queue.enqueue>>);
   const key = mixStorage("fixture", "ja");
   const clip = { source: "demo", start: 1000, end: 3000, saved: false };
   const mix = plan([clip, { ...clip, start: 5500, end: 9000 }], 60000, 0);
@@ -61,22 +70,28 @@ it("loads, resumes and advances a mix through the native adapter", async () => {
     await vi.waitFor(() => expect(mock.load).toHaveBeenCalledOnce());
     const first = mock.load.mock.calls[0][0];
     expect(first).toMatchObject({ startMs: 1500, endMs: 3000 });
+    expect(first.episodeId).toBeUndefined();
     expect(mock.play).not.toHaveBeenCalled();
     await state(first.id, 1.5);
     expect(button("Play mix")?.disabled).toBe(false);
     await act(async () => button("Play mix")!.click());
     expect(mock.play).toHaveBeenCalledWith({ id: first.id });
+    elapsed += 500;
     await state(first.id, 2, true);
     // Lock-screen pause and resume arrive as native snapshots. Do not
     // send another play request for the clip that is already playing.
+    elapsed += 100;
     await state(first.id, 2.1);
     expect(button("Play mix")).toBeTruthy();
     expect(JSON.parse(localStorage.getItem(key)!).position.offset).toBe(1100);
+    elapsed += 8000;
     await state(first.id, 2.2, true);
     expect(button("Pause mix")).toBeTruthy();
+    elapsed += 400;
     await state(first.id, 2.6, true);
     expect(JSON.parse(localStorage.getItem(key)!).position.offset).toBe(1600);
     expect(mock.play).toHaveBeenCalledTimes(1);
+    elapsed += 400;
     await state(first.id, 3, false, true);
     await vi.waitFor(() => expect(mock.load).toHaveBeenCalledTimes(2));
     const second = mock.load.mock.calls[1][0];
@@ -86,10 +101,12 @@ it("loads, resumes and advances a mix through the native adapter", async () => {
     expect(mock.play).toHaveBeenCalledTimes(1);
     await state(second.id, 5.5);
     expect(mock.play).toHaveBeenLastCalledWith({ id: second.id });
+    elapsed += 500;
     await state(second.id, 6, true);
     await act(async () => button("Pause mix")!.click());
     expect(button("Play mix")).toBeTruthy();
     // A snapshot queued before the pause must not restart the mix.
+    elapsed += 1000;
     await state(second.id, 6.5, true);
     expect(button("Play mix")).toBeTruthy();
     await state(second.id, 9, false, true);
@@ -104,6 +121,7 @@ it("loads, resumes and advances a mix through the native adapter", async () => {
     await state(second.id, 6);
     await state(second.id, 6.4, true);
     expect(button("Pause mix")).toBeTruthy();
+    elapsed += 2600;
     await state(second.id, 9, false, true);
     expect(host.textContent).toContain("Mix complete");
     expect(JSON.parse(localStorage.getItem(key)!).position).toEqual({
@@ -111,11 +129,16 @@ it("loads, resumes and advances a mix through the native adapter", async () => {
       offset: 0,
     });
     expect(mock.play).toHaveBeenCalledTimes(3);
+    const heard = enqueue.mock.calls.map(
+      ([, row]) => (row as EngagementSessionPayload).engagedMs,
+    );
+    expect(heard).toEqual([600, 800, 500, 2600]);
   } finally {
     await act(async () => root.unmount());
     host.remove();
     localStorage.removeItem(key);
     configurePlaybackElement(null);
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
   }
 });

@@ -571,6 +571,41 @@ async function downloadOfflineMix(
   return { button, entry, calls, decoder };
 }
 
+async function queuedMixTime(page: Page) {
+  return page.evaluate(
+    () =>
+      new Promise<number>((resolve, reject) => {
+        const request = indexedDB.open("savi-player");
+        request.onupgradeneeded = () => request.transaction?.abort();
+        request.onerror = () => reject(request.error);
+        request.onsuccess = () => {
+          const db = request.result;
+          const rows = db
+            .transaction("event_queue")
+            .objectStore("event_queue")
+            .getAll();
+          db.close();
+          rows.onerror = () => reject(rows.error);
+          rows.onsuccess = () => {
+            let total = 0;
+            for (const row of rows.result) {
+              if (row.payload.source !== "relisten:Offline mix") continue;
+              if (
+                row.kind !== "session" ||
+                row.payload.kind !== "relisten" ||
+                row.account !== "reading-qa" ||
+                row.payload.id !== row.id
+              )
+                return reject(new Error("Unexpected mix session"));
+              total += row.payload.engagedMs;
+            }
+            resolve(total);
+          };
+        };
+      }),
+  );
+}
+
 async function captureMix(page: Page, info: TestInfo) {
   const mix = page.locator(".coast-mix");
   for (const theme of ["dark", "light"]) {
@@ -614,6 +649,9 @@ test("Downloads filters and opens the saved transcript offline", async ({
       .poll(async () => Number(await seek.inputValue()))
       .toBeGreaterThan(0);
     await button("Pause mix").click();
+    await expect.poll(() => queuedMixTime(page)).toBeGreaterThan(0);
+    const listened = await queuedMixTime(page);
+    expect(listened).toBeLessThanOrEqual(8000);
     await seek.fill("0");
     await seek.fill("6999");
     await expect(seek).toHaveValue("6999");
@@ -630,6 +668,7 @@ test("Downloads filters and opens the saved transcript offline", async ({
     await captureMix(page, info);
     await button("Skip").press("Enter");
     await expect(page.getByText("Mix complete")).toBeVisible();
+    expect(await queuedMixTime(page)).toBe(listened);
   } else {
     info.annotations.push({
       type: "media capability",
