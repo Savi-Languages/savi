@@ -15,7 +15,7 @@ export function stoppedAt(e: HTMLAudioElement, end: number) {
 export async function waitForAudioProgress(
   audio: Locator,
   start = 0,
-  end = Infinity,
+  end?: number,
 ) {
   // A decoder can emit `playing` before the device clock starts advancing.
   // Measure the sentence-boundary deadline after samples actually play.
@@ -42,16 +42,17 @@ export async function waitForAudioProgress(
           });
           lastSample = sample;
           // During a backwards seek the old clock can still be far ahead.
-          // Count progress only after the new cue has actually loaded.
+          // A boundary correction can also set the clock without playback.
+          if (sample.seeking || sample.readyState < 2) return start;
           if (
-            sample.seeking ||
-            sample.readyState < 2 ||
-            sample.currentTime > end
+            end !== undefined &&
+            (sample.paused || sample.ended || sample.currentTime >= end)
           )
             return start;
           return sample.currentTime;
         },
-        { timeout: 20_000 },
+        // Keep sampling even on a delayed start for one-second cues.
+        { timeout: 20_000, intervals: end === undefined ? undefined : [100] },
       )
       .toBeGreaterThan(start + 0.01);
   } catch (error) {
