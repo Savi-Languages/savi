@@ -168,3 +168,31 @@ dialog.reading-dialog.coast-dialog .calendar-days button:focus-visible {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
+dialog.reading-dialog.coast-dialog .coast-calendar button.calendar-view {
+  margin-inline-start: auto;
+  color: var(--coast-focus);
+  font-weight: 650;
+}
+.calendar-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+dialog.reading-dialog.coast-dialog .calendar-list button {
+  width: 100%;
+  justify-items: start;
+  gap: 3px;
+  padding: 12px;
+  border-top: 1px solid var(--coast-line);
+  text-align: start;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+}
+dialog.reading-dialog.coast-dialog .calendar-list [aria-pressed="true"] {
+  background: var(--coast-wash);
+  border-radius: 12px;
+}
+.calendar-list button:focus-visible {
+  outline: 2px solid var(--coast-focus);
+  outline-offset: -2px;
+}

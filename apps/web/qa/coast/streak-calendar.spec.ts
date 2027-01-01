@@ -102,3 +102,77 @@ test("limits long history while measuring all 90 visible days", async ({
   await expect(dialog.getByText("90 days", { exact: true })).toBeVisible();
   await expect(dialog.getByText("Retry history")).toHaveCount(0);
 });
+
+test("all 90 labels match the date list through touch and keys", async ({
+  page,
+}, info) => {
+  const card = await stats(page, "streakDays=4");
+  const dialog = page.getByRole("dialog", { name: "Streak calendar" });
+  const touch = info.project.use.hasTouch;
+  await expect(card).toContainText("4 days");
+  if (touch) await card.tap();
+  else await card.press("Enter");
+  const dates = dialog.locator(".calendar-days button");
+  const earlier = dialog.getByRole("button", { name: "Earlier dates" });
+  await expect(dialog.getByText(/Updating history/)).toHaveCount(0);
+  const labels: string[] = [];
+  for (const count of [28, 28, 28, 6]) {
+    await expect(dates).toHaveCount(count);
+    labels.push(
+      ...(
+        await dates.evaluateAll((nodes) =>
+          nodes.map((n) => n.getAttribute("aria-label")!),
+        )
+      ).reverse(),
+    );
+    if (count === 28) {
+      const newest = await dates.last().getAttribute("aria-label");
+      if (touch) await earlier.tap();
+      else await earlier.press("Enter");
+      await expect(dates.last()).not.toHaveAttribute("aria-label", newest!);
+    }
+  }
+  expect(new Set(labels).size).toBe(90);
+  const list = dialog.getByRole("button", { name: "Show date list" });
+  if (touch) await list.tap();
+  else await list.press("Enter");
+  const history = dialog.getByRole("list", { name: "Last 90 days" });
+  const rows = history.getByRole("button");
+  await expect(rows).toHaveCount(90);
+  const actual = await rows.evaluateAll((nodes) =>
+    nodes.map(
+      (row) => row.children[0].textContent + ", " + row.children[1].textContent,
+    ),
+  );
+  expect(actual).toEqual(labels);
+  await expect(rows.first()).toContainText("Watching <1 min");
+  await expect(rows.nth(4)).toContainText("Rest day");
+  await rows.first().focus();
+  for (const theme of ["light", "dark"]) {
+    await page.evaluate((value) => {
+      document.documentElement.dataset.coast = value;
+    }, theme);
+    const body = dialog.locator(".reading-dialog-body");
+    expect(await body.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+      true,
+    );
+    await page.screenshot({
+      path: info.outputPath("dates-" + theme + ".png"),
+      animations: "disabled",
+    });
+  }
+  if (touch) await rows.last().tap();
+  else await rows.last().press("Enter");
+  const selected = dialog.getByRole("button", { pressed: true });
+  await expect(selected).toHaveAttribute("aria-label", labels[89]);
+  await expect(selected).toBeFocused();
+  await selected.press("ArrowUp");
+  await expect(selected).toHaveAttribute("aria-label", labels[89]);
+  await selected.press("ArrowDown");
+  await expect(selected).toHaveAttribute("aria-label", labels[82]);
+  await expect(selected).toBeFocused();
+  await selected.press("End");
+  await expect(selected).toHaveAttribute("aria-current", "date");
+  await expect(selected).toBeFocused();
+  await expect(dialog.getByText("Active day")).toBeVisible();
+});

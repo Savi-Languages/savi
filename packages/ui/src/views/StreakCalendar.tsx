@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { LocalDay } from "../lib/localDays";
 import ReadingDialog from "./ReadingDialog";
 import Icon from "./Icon";
@@ -10,6 +10,19 @@ const label = (key: string) =>
 const count = (n: number) => n + (n === 1 ? " day" : " days");
 const minutes = (ms: number) =>
   ms > 0 && ms < 60000 ? "<1 min" : Math.round(ms / 60000) + " min";
+
+function activities({ byKind: k }: LocalDay) {
+  const rows: [string, number][] = [
+    ["Listening", k.listenMs + k.relistenMs + k.ambientMs],
+    ["Watching", k.watchMs],
+    ["Review", k.flashcardMs],
+  ];
+  if (k.chatMs) rows.push(["Chat", k.chatMs]);
+  return rows;
+}
+
+const fullDate = (d: LocalDay) =>
+  date(d.day).toLocaleDateString(undefined, { dateStyle: "full" });
 
 export default function StreakCalendar({
   days,
@@ -34,17 +47,55 @@ export default function StreakCalendar({
 }) {
   const [offset, setOffset] = useState(0);
   const [selected, select] = useState("");
+  const [listing, list] = useState(false);
+  const focusDay = useRef(false);
+  const active = useRef<HTMLButtonElement>(null);
   const end = days.length - offset;
   const range = days.slice(Math.max(0, end - 28), end);
   const day = range.find((d) => d.day === selected) ?? range[range.length - 1];
   const today = days.at(-1)?.day;
-  const k = day.byKind;
-  const rows: [string, number][] = [
-    ["Listening", k.listenMs + k.relistenMs + k.ambientMs],
-    ["Watching", k.watchMs],
-    ["Review", k.flashcardMs],
-  ];
-  if (k.chatMs) rows.push(["Chat", k.chatMs]);
+  const rows = activities(day);
+  function status(d: LocalDay) {
+    if (d.totalMs) return "Active, " + minutes(d.totalMs);
+    if (checking) return "Sync pending";
+    return stale ? "History unavailable" : "Rest day";
+  }
+  function title(d: LocalDay) {
+    return (d.day === today ? "Today, " : "") + fullDate(d);
+  }
+  useLayoutEffect(() => {
+    if (!focusDay.current) return;
+    focusDay.current = false;
+    active.current?.focus();
+  });
+  function visit(index: number) {
+    const next = days[index];
+    if (!next) return;
+    if (!listing && next === day) {
+      active.current?.focus();
+      return;
+    }
+    focusDay.current = true;
+    list(false);
+    setOffset(Math.floor((days.length - 1 - index) / 28) * 28);
+    select(next.day);
+  }
+  function move(event: KeyboardEvent<HTMLButtonElement>, d: LocalDay) {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
+      return;
+    const index = days.indexOf(d);
+    const position = new Map([
+      ["ArrowLeft", index - 1],
+      ["ArrowRight", index + 1],
+      ["ArrowUp", index - 7],
+      ["ArrowDown", index + 7],
+      ["Home", 0],
+      ["End", days.length - 1],
+    ]).get(event.key);
+    if (position === undefined) return;
+    event.preventDefault();
+    visit(position);
+  }
   let best = 0;
   let run = 0;
   for (const d of days) {
@@ -58,6 +109,9 @@ export default function StreakCalendar({
   return (
     <ReadingDialog sheet title="Streak calendar" onClose={close}>
       <div className="coast-calendar">
+        {checking && !stale && !olderUnavailable && (
+          <p role="status">Updating history. Showing last synced activity.</p>
+        )}
         {(stale || olderUnavailable) && (
           <div role="status">
             {stale ? "Last synced history." : "Older history unavailable."}
@@ -80,75 +134,119 @@ export default function StreakCalendar({
             <strong>{count(best)}</strong>
           </span>
         </div>
-        <div className="calendar-period">
-          <button
-            aria-label="Earlier dates"
-            disabled={end <= 28}
-            onClick={() => page(28)}
+        <button className="calendar-view" onClick={() => list(!listing)}>
+          {listing ? "Show calendar" : "Show date list"}
+        </button>
+        {listing ? (
+          <ol
+            className="calendar-list"
+            role="list"
+            aria-label={"Last " + count(days.length)}
           >
-            <Icon name="back" size={16} />
-          </button>
-          <strong aria-live="polite">
-            {label(range[0].day)} – {label(range[range.length - 1].day)}
-          </strong>
-          <button
-            aria-label="Later dates"
-            disabled={!offset}
-            onClick={() => page(-28)}
-          >
-            <Icon name="back" size={16} />
-          </button>
-        </div>
-        <div className="calendar-days">
-          {range.slice(0, 7).map((d) => (
-            <small key={d.day}>
-              {date(d.day).toLocaleDateString(undefined, { weekday: "short" })}
-            </small>
-          ))}
-          {range.map((d) => (
-            <button
-              key={d.day}
-              aria-pressed={d === day}
-              aria-current={d.day === today ? "date" : undefined}
-              aria-label={
-                (d.day === today ? "Today, " : "") +
-                label(d.day) +
-                ", " +
-                (d.totalMs ? "Active, " + minutes(d.totalMs) : "Rest day")
-              }
-              data-active={d.totalMs > 0}
-              onClick={() => select(d.day)}
-            >
-              <span>{date(d.day).getDate()}</span>
-            </button>
-          ))}
-        </div>
-        <div aria-live="polite">
-          <div className="calendar-total">
-            <strong>
-              {day.day === today ? "Today · " : ""}
-              {label(day.day)}
-            </strong>
-            <strong>{minutes(day.totalMs)}</strong>
-          </div>
-          <p>
-            {day.totalMs ? "Active day" : "Rest day · No measured activity"}
-          </p>
-          <div className="calendar-bar" aria-hidden="true">
-            {rows.map(([name, ms]) => (
-              <i key={name} style={{ flexGrow: ms }} />
+            {[...days].reverse().map((d, i) => (
+              <li key={d.day}>
+                <button
+                  aria-pressed={d === day}
+                  aria-current={d.day === today ? "date" : undefined}
+                  onClick={() => visit(days.length - i - 1)}
+                >
+                  <b>{title(d)}</b>
+                  <span>{status(d)}</span>
+                  {d.totalMs > 0 && (
+                    <span>
+                      {activities(d)
+                        .map(([name, ms]) => name + " " + minutes(ms))
+                        .join(" · ")}
+                    </span>
+                  )}
+                </button>
+              </li>
             ))}
-          </div>
-          <div>
-            {rows.map(([name, ms]) => (
-              <div key={name} className="calendar-row">
-                <i />
-                {name}
-                <b>{minutes(ms)}</b>
+          </ol>
+        ) : (
+          <>
+            <div className="calendar-period">
+              <button
+                aria-label="Earlier dates"
+                disabled={end <= 28}
+                onClick={() => page(28)}
+              >
+                <Icon name="back" size={16} />
+              </button>
+              <strong aria-live="polite">
+                {label(range[0].day)} – {label(range[range.length - 1].day)}
+              </strong>
+              <button
+                aria-label="Later dates"
+                disabled={!offset}
+                onClick={() => page(-28)}
+              >
+                <Icon name="back" size={16} />
+              </button>
+            </div>
+            <div className="calendar-days">
+              {range.slice(0, 7).map((d) => (
+                <small key={d.day}>
+                  {date(d.day).toLocaleDateString(undefined, {
+                    weekday: "short",
+                  })}
+                </small>
+              ))}
+              {range.map((d) => (
+                <button
+                  key={d.day}
+                  ref={d === day ? active : undefined}
+                  aria-pressed={d === day}
+                  aria-current={d.day === today ? "date" : undefined}
+                  aria-label={title(d) + ", " + status(d)}
+                  onKeyDown={(event) => move(event, d)}
+                  data-active={d.totalMs > 0}
+                  onClick={() => select(d.day)}
+                >
+                  <span>{date(d.day).getDate()}</span>
+                </button>
+              ))}
+            </div>
+            <div aria-live="polite">
+              <div className="calendar-total">
+                <strong>
+                  {day.day === today ? "Today · " : ""}
+                  {label(day.day)}
+                </strong>
+                <strong>
+                  {!day.totalMs && (stale || checking)
+                    ? "—"
+                    : minutes(day.totalMs)}
+                </strong>
               </div>
-            ))}
-          </div>
-        </div>
+              <p>
+                {day.totalMs
+                  ? "Active day"
+                  : checking || stale
+                    ? status(day)
+                    : "Rest day · No measured activity"}
+              </p>
+              {(day.totalMs > 0 || !(checking || stale)) && (
+                <>
+                  <div className="calendar-bar" aria-hidden="true">
+                    {rows.map(([name, ms]) => (
+                      <i key={name} style={{ flexGrow: ms }} />
+                    ))}
+                  </div>
+                  <div>
+                    {rows.map(([name, ms]) => (
+                      <div key={name} className="calendar-row">
+                        <i />
+                        {name}
+                        <b>{minutes(ms)}</b>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
+            </div>
+          </>
+        )}
         <p>
           Any measured activity counts. The current streak ends today in your
           local time zone. Imported estimates stay separate.
