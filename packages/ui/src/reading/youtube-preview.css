@@ -40,3 +40,15 @@
 .reading-youtube [role="alert"] {
   color: var(--coast-danger);
 }
+@media (min-width: 540px) and (max-height: 520px) {
+  .reading-youtube:has(iframe) {
+    grid-template-columns: minmax(200px, 1fr) minmax(0, 1fr);
+    gap: 8px 16px;
+  }
+  .reading-youtube iframe {
+    grid-column: 1;
+    grid-row: 1 / span 5;
+    height: 200px;
+    align-self: start;
+  }
+}

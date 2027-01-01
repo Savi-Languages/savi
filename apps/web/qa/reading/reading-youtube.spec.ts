@@ -23,7 +23,9 @@ test("one public embed hands off or studies the chosen cue", async ({
         body:
           frames.length === 2
             ? "<p>Protected. Sign in.</p>"
-            : "<p>Rain at the station</p>",
+            : "<style>body{background:#16465a;color:white;display:grid;" +
+              "place-items:center;height:100vh;margin:0;font:18px system-ui}" +
+              "</style><p>Rain at the station</p>",
       });
     }
     if (url.href === watch) {
@@ -101,6 +103,7 @@ test("one public embed hands off or studies the chosen cue", async ({
       }
     }),
   ).toBe(false);
+  const study = button("Close video and study this line");
   for (const theme of ["light", "dark"]) {
     await page.evaluate((theme) => {
       document.documentElement.dataset.coast = theme;
@@ -108,15 +111,25 @@ test("one public embed hands off or studies the chosen cue", async ({
     const box = await frame.boundingBox();
     expect(box!.width).toBeGreaterThanOrEqual(200);
     expect(box!.height).toBeGreaterThanOrEqual(200);
+    await expect(frame).toBeInViewport({ ratio: 0.95 });
+    await expect(study).toBeInViewport({ ratio: 0.95 });
+    if (info.project.name === "phone-landscape") {
+      const controls = await study.boundingBox();
+      expect(controls!.x).toBeGreaterThanOrEqual(box!.x + box!.width);
+      await expect(handoff).toBeInViewport({ ratio: 0.95 });
+    }
     await page.screenshot({
       path: info.outputPath("youtube-" + theme + ".png"),
       animations: "disabled",
     });
   }
-  await button("Close video and study this line").click();
+  await study.click();
   await expect(frame).toHaveCount(0);
-  await button("Save passage").click();
-  await expect(button("Remove saved passage")).toBeVisible();
+  const passage = page.getByRole("dialog", { name: "Passage 1" });
+  await passage.getByRole("button", { name: "Save passage" }).click();
+  const saved = passage.getByRole("button", { name: "Remove saved passage" });
+  await expect(saved).toBeVisible();
+  await expect(saved).toHaveAttribute("aria-pressed", "true");
   await button("Close Passage 1").click();
   await expect(line).toHaveAttribute("data-bookmarked", "true");
   expect(frames).toEqual([player, player, player]);

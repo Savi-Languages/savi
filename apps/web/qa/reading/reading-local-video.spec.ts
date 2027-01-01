@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { openBookImport } from "../openBookImport";
 import { rainInPassage } from "../readingLookups";
+import { compareExtensionSave } from "./compareExtensionSave";
 
 test("a local video returns to the second saved cue in the reader", async ({
   page,
@@ -57,15 +58,15 @@ test("a local video returns to the second saved cue in the reader", async ({
   });
   await page.goto("/qa/reading.html");
   await openBookImport(page);
+  const transcript =
+    "WEBVTT\n\n00:00.000 --> 00:02.000\n雨が止んだ。\n\n" +
+    "00:03.000 --> 00:05.000\n雨が止んだ。\n";
   await page
     .getByLabel("Text or aligned transcript", { exact: true })
     .setInputFiles({
       name: "rain.vtt",
       mimeType: "text/vtt",
-      buffer: Buffer.from(
-        "WEBVTT\n\n00:00.000 --> 00:02.000\n雨が止んだ。\n\n" +
-          "00:03.000 --> 00:05.000\n雨が止んだ。\n",
-      ),
+      buffer: Buffer.from(transcript),
     });
   await page.getByLabel("Title", { exact: true }).fill("Rain at the station");
   const button = (name: string) =>
@@ -123,11 +124,15 @@ test("a local video returns to the second saved cue in the reader", async ({
   await expect(video).toHaveJSProperty("paused", true);
   await button("Close 雨").click();
   await button("Open passage 2").click();
-  await button("Save passage").click();
+  const save = button("Save passage");
+  await expect(save).toBeEnabled();
+  const start = performance.now();
+  await save.click();
   const passage = page.getByRole("dialog", { name: "Passage 2" });
   await expect(
     passage.getByRole("button", { name: "Remove saved passage" }),
   ).toBeVisible();
+  const readerMs = Math.round(performance.now() - start);
   await button("Close Passage 2").click();
   await expect(second).toHaveAttribute("data-bookmarked", "true");
   await button("Play passage 1").click();
@@ -185,4 +190,19 @@ test("a local video returns to the second saved cue in the reader", async ({
   await expect(second).toHaveAttribute("data-bookmarked", "true");
   await expect(picker).toHaveCount(1);
   expect(external).toEqual([]);
+  await test.step("Compare saves on the same local cue", async () => {
+    const panelMs = await compareExtensionSave(page, path, transcript);
+    const measurement = {
+      profile: info.project.name,
+      source: "synthetic-webm",
+      cueMs: 3000,
+      readerMs,
+      panelMs,
+    };
+    console.log("SV78_SYNTHETIC_SAVE", JSON.stringify(measurement));
+    await info.attach("synthetic-save.json", {
+      contentType: "application/json",
+      body: JSON.stringify(measurement),
+    });
+  });
 });
