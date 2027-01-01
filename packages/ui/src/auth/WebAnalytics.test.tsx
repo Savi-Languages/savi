@@ -415,6 +415,8 @@ it("clears an SDK identity left behind on a signed-out boot", async () => {
   sdk.userId = "qa-a";
   await renderWebApp();
   await screen.findByRole("button", { name: "Login" });
+  // AuthGate clears the identity in an effect after rendering Login.
+  await waitFor(() => expect(sdk.reset).toHaveBeenCalledOnce());
   track("signed_out");
   sdk.capture("$autocapture");
   expect(sdk.reset).toHaveBeenCalledOnce();
