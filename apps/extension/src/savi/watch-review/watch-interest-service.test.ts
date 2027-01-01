@@ -2,6 +2,7 @@ jest.mock('../account', () => ({ storedAccount: jest.fn() }));
 jest.mock('../cloud-client', () => ({ resolveCloudBase: (url: string) => url }));
 jest.mock('./target-service', () => ({ targetCloud: jest.fn() }));
 import { storedAccount } from '../account';
+import { STUDY_CHANGED_KEY } from './study-changes';
 import { targetCloud } from './target-service';
 import {
     queueWatchInterest,
@@ -158,6 +159,8 @@ test('does not rewrite an existing bookmark or a paused hover', async () => {
     await drainWatchInterest('local');
     expect(request.mock.calls.filter(([, method]) => method === 'POST')).toHaveLength(2);
     expect(request.mock.calls.some(([, method]) => method === 'PUT')).toBe(false);
+    expect(browser.storage.local.set).toHaveBeenCalledTimes(1);
+    expect(browser.storage.local.set).toHaveBeenCalledWith({ [STUDY_CHANGED_KEY]: expect.any(String) });
     expect(entries()).toHaveLength(0);
 });
 test('keeps the same restoration intent across a lost reply and a delayed retry', async () => {
@@ -177,9 +180,11 @@ test('keeps the same restoration intent across a lost reply and a delayed retry'
     expect(pending[key].retryAt).toBeGreaterThan(Date.now());
     await drainWatchInterest('local');
     expect(ids).toHaveLength(1);
+    expect(pending[STUDY_CHANGED_KEY]).toBeUndefined();
     pending[key].retryAt = 0;
     await drainWatchInterest('local');
     expect(ids).toEqual([expect.any(String), ids[0]]);
+    expect(pending[STUDY_CHANGED_KEY]).toEqual(expect.any(String));
     expect(entries()).toHaveLength(0);
     enqueue(timedItem);
     await drainWatchInterest('local');

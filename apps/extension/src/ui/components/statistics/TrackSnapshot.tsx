@@ -37,6 +37,7 @@ import {
     ProjectedProjectionControls,
     ProjectedRewatchSelect,
 } from './rewatchProjection';
+import TrackReview from '@/savi/watch-review/TrackReview';
 import { SentenceStatsPanel } from './SentenceStatsPanel';
 import type { SentenceDialogState } from './types';
 
@@ -60,6 +61,7 @@ function TrackCount({ label, count, detail }: { label: string; count: number; de
 }
 
 export function TrackSnapshot({
+    cloudUrl,
     trackSnapshot,
     statisticsSnapshot,
     selectedRewatchesByTrack,
@@ -68,6 +70,7 @@ export function TrackSnapshot({
     onRewatchProjectionChanged,
     onSentenceDialogState,
 }: {
+    cloudUrl: string;
     trackSnapshot: DictionaryStatisticsTrackSnapshot;
     statisticsSnapshot: DictionaryStatisticsSnapshot;
     selectedRewatchesByTrack: Record<number, number>;
@@ -154,7 +157,11 @@ export function TrackSnapshot({
     const [reviewStatisticsScrollRequest, setReviewStatisticsScrollRequest] = useState(0);
     const reviewStatisticsSectionRef = useRef<HTMLDivElement | null>(null);
     const shouldScrollToReviewStatisticsRef = useRef(false);
-    useEffect(() => setSelectedReviewStatisticsSource(undefined), [trackSnapshot.track, statisticsSnapshot.mediaId]);
+    useEffect(() => setSelectedReviewStatisticsSource(undefined), [statisticsSnapshot.mediaId]);
+    useEffect(() => {
+        setSelectedReviewStatisticsSource((source) => (source === 'savi' ? source : undefined));
+    }, [trackSnapshot.track]);
+    const raw = statisticsSnapshot.snapshots.find((row) => row.track === trackSnapshot.track);
     const reviewStatisticsSource = selectedReviewStatisticsSource ?? defaultReviewStatisticsSource;
     const handleReviewStatisticsSourceSelected = useCallback((source: ReviewStatisticsSource) => {
         shouldScrollToReviewStatisticsRef.current = true;
@@ -164,7 +171,8 @@ export function TrackSnapshot({
     useEffect(() => {
         if (!shouldScrollToReviewStatisticsRef.current) return;
         shouldScrollToReviewStatisticsRef.current = false;
-        reviewStatisticsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        reviewStatisticsSectionRef.current?.scrollIntoView({ behavior: reduce ? 'instant' : 'smooth', block: 'start' });
     }, [reviewStatisticsSource, reviewStatisticsScrollRequest]);
     const comprehensionBand = dictionaryStatisticsComprehensionBandForPercent(trackSnapshot.comprehensionPercent);
 
@@ -438,7 +446,15 @@ export function TrackSnapshot({
                     waniKaniLabel={waniKaniStatisticsTitle}
                 />
                 <Box>
-                    {reviewStatisticsSource === 'anki' ? (
+                    {reviewStatisticsSource === 'savi' ? (
+                        raw && (
+                            <TrackReview
+                                key={JSON.stringify([cloudUrl, statisticsSnapshot.mediaId, raw.track])}
+                                snapshot={raw}
+                                cloudUrl={cloudUrl}
+                            />
+                        )
+                    ) : reviewStatisticsSource === 'anki' ? (
                         <AnkiStatisticsSection
                             snapshot={ankiTrackSnapshot}
                             statusLabels={statusLabels}

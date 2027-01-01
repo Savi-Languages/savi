@@ -1,6 +1,7 @@
 import { storedAccount } from '../account';
 import { resolveCloudBase } from '../cloud-client';
 import { targetCloud } from './target-service';
+import { notifyStudyChange } from './study-changes';
 const localModeKey = (base: string, account?: string) =>
     `saviLocalImmersionMode:${JSON.stringify([base, account ?? null])}`;
 const validMode = (mode: unknown): mode is string =>
@@ -199,6 +200,7 @@ async function saveBookmark(cloud: Awaited<ReturnType<typeof targetCloud>>, key:
 let draining: Promise<void> | undefined;
 export function drainWatchInterest(url: string): Promise<void> {
     if (draining) return draining;
+    let changed = false;
     draining = (async () => {
         const account = (await storedAccount())?.userId;
         if (!account) return;
@@ -217,8 +219,13 @@ export function drainWatchInterest(url: string): Promise<void> {
             await cloud.check();
             if (row.retryAt && row.retryAt > Date.now() && (enabled || row.item.kind === 'bookmark')) continue;
             try {
-                if (row.item.kind === 'bookmark') await saveBookmark(cloud, key, row);
-                else if (enabled) await cloud.request('/v2/watch-review', 'POST', row.item);
+                if (row.item.kind === 'bookmark') {
+                    await saveBookmark(cloud, key, row);
+                    changed = true;
+                } else if (enabled) {
+                    await cloud.request('/v2/watch-review', 'POST', row.item);
+                    changed = true;
+                }
                 await browser.storage.local.remove(key);
             } catch (error) {
                 if (definitiveClientError(error)) {
@@ -232,8 +239,9 @@ export function drainWatchInterest(url: string): Promise<void> {
                 }
             }
         }
-    })().finally(() => {
+    })().finally(async () => {
         draining = undefined;
+        if (changed) await notifyStudyChange();
     });
     return draining;
 }

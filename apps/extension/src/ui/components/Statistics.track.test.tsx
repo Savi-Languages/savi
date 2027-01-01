@@ -8,6 +8,7 @@ jest.mock('react-i18next', () => ({
             key === 'settings.subtitleTrackChoice' ? 'Track ' + args?.trackNumber : key,
     }),
 }));
+jest.mock('@/savi/watch-review/PersonalStats', () => () => <button>Personal stats</button>);
 jest.mock('@/lib/settings', () => ({ dictionaryTrackEnabled: () => true }));
 jest.mock('@/lib/dictionary-statistics', () => ({
     processDictionaryStatisticsSnapshot: (value?: { snapshots: unknown[] }) => value?.snapshots ?? [],
@@ -51,6 +52,7 @@ async function panel() {
         buttons: () =>
             Array.from(host.querySelectorAll('button')).filter((button) => button.textContent?.startsWith('Track')),
         track: () => host.querySelector('output')?.textContent,
+        personal: () => host.textContent?.includes('Personal stats'),
         close: async () => {
             await act(async () => root.unmount());
             globals.IS_REACT_ACT_ENVIRONMENT = previous;
@@ -64,6 +66,7 @@ it('switches consecutive tracks without seeking and resets on a new video', asyn
     const view = await panel();
     try {
         await view.show([0, 1]);
+        expect(view.personal()).toBe(true);
         expect(view.buttons().map((b) => b.textContent)).toEqual(['Track 1', 'Track 2']);
         await act(async () => view.buttons()[1].click());
         expect(view.track()).toBe('1');

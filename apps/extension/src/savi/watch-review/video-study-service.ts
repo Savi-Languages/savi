@@ -1,4 +1,5 @@
 import { storedAccount } from '../account';
+import { notifyStudyChange } from './study-changes';
 import { targetCloud, TargetCloudHttpError } from './target-service';
 import type { StudyMessage, StudyStatus } from './video-study';
 
@@ -112,6 +113,10 @@ export function studySubtitle(
             : 'unavailable';
     }
     const task = write()
+        .then(async (result) => {
+            if (['known', 'learning', 'saved', 'already-known'].includes(result)) await notifyStudyChange();
+            return result;
+        })
         .catch(async (error): Promise<StudyStatus> => {
             if ((await storedAccount().catch(() => undefined))?.userId !== account) return 'changed';
             if (error instanceof TargetCloudHttpError) {

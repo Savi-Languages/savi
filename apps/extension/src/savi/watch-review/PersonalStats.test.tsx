@@ -5,7 +5,7 @@ import PersonalStats from './PersonalStats';
 
 jest.mock('../cloud-client', () => ({ resolveCloudBase: (url: string) => url }));
 jest.mock('../account', () => ({
-    storedAccount: async () => ({ userId: 'reader' }),
+    storedAccount: async () => ({ userId: 'reader', accessToken: 'synthetic' }),
     currentAccessToken: async () => 'synthetic',
 }));
 

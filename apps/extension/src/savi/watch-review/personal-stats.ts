@@ -15,16 +15,33 @@ type Report = {
     saved: number;
     due: number;
 };
-export async function personalStats(
+export type StatsArgs = [
     base: string,
     scope: () => Promise<{ owner?: string; language?: string }>,
     token: () => Promise<string | undefined>,
-    signal: AbortSignal
+    signal: AbortSignal,
+];
+
+export class StatsAccessError extends Error {
+    constructor(status: number) {
+        super(
+            status === 401
+                ? 'Sign in to see personal stats.'
+                : status === 403
+                  ? 'Permission required to read stats.'
+                  : 'Stats unavailable.'
+        );
+    }
+}
+
+export async function readStats<T>(
+    path: (lang: string, day: { fromMs: number; toMs: number }) => string,
+    ...[base, scope, token, signal]: StatsArgs
 ) {
     const snapshot = async () => {
         const { owner, language } = await scope();
         const lang = language?.split(/[-_]/)[0].toLowerCase();
-        if (!owner) throw Error('Sign in to see personal stats.');
+        if (!owner) throw new StatsAccessError(401);
         return { owner, lang, ...localStatsDay() };
     };
     const start = await snapshot();
@@ -33,14 +50,18 @@ export async function personalStats(
             throw Error('Refresh to see the current day and language.');
     };
     const bearer = await token();
-    if (!bearer) throw Error('Sign in to see personal stats.');
+    if (!bearer) throw new StatsAccessError(401);
     await guard();
     let lang = start.lang;
     // The shared roaming cache can outlive the previous account. Use the
     // same bearer for settings and the report and reject changes in flight.
     if (!lang) {
-        const settings = await fetch(base + '/v2/settings', { headers: { Authorization: 'Bearer ' + bearer }, signal });
-        if (!settings.ok) throw Error('Settings unavailable.');
+        const settings = await fetch(base + '/v2/settings', {
+            headers: { Authorization: 'Bearer ' + bearer },
+            signal,
+            cache: 'no-store',
+        });
+        if (!settings.ok) throw new StatsAccessError(settings.status);
         const values = (await settings.json())?.settings;
         if (!values || typeof values !== 'object') throw Error('Settings unavailable.');
         const language = values.targetLanguage?.value;
@@ -50,18 +71,30 @@ export async function personalStats(
             .toLowerCase();
         await guard();
     }
-    const query = new URLSearchParams({ lang, fromMs: String(start.fromMs), toMs: String(start.toMs) });
-    const res = await fetch(base + '/v2/stats/personal?' + query, {
+    if (!/^[a-z]{2,8}$/.test(lang)) throw Error('Invalid study language.');
+    const res = await fetch(base + path(lang, start), {
         headers: { Authorization: 'Bearer ' + bearer },
         signal,
+        cache: 'no-store',
     });
-    if (!res.ok) throw Error('Stats unavailable.');
-    const data: Report = await res.json();
+    if (!res.ok) throw new StatsAccessError(res.status);
+    const data: T = await res.json();
     await guard();
+    return { lang, fromMs: start.fromMs, toMs: start.toMs, data };
+}
+
+export async function personalStats(...args: StatsArgs) {
+    const { lang, fromMs, toMs, data } = await readStats<Report>(
+        (code, day) => {
+            const query = new URLSearchParams({ lang: code, fromMs: String(day.fromMs), toMs: String(day.toMs) });
+            return '/v2/stats/personal?' + query;
+        },
+        ...args
+    );
     if (
         data.lang !== lang ||
-        data.fromMs !== start.fromMs ||
-        data.toMs !== start.toMs ||
+        data.fromMs !== fromMs ||
+        data.toMs !== toMs ||
         ![data.measuredMs, data.saved, data.due, ...(data.known === null ? [] : [data.known])].every(
             (n) => Number.isSafeInteger(n) && n >= 0
         )

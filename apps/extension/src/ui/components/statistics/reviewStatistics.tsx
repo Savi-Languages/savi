@@ -224,7 +224,7 @@ export function WaniKaniStatisticsSection({
     );
 }
 
-export type ReviewStatisticsSource = 'anki' | 'waniKani';
+export type ReviewStatisticsSource = 'anki' | 'waniKani' | 'savi';
 
 export function ReviewStatisticsSourceSelector({
     selectedSource,
@@ -244,6 +244,7 @@ export function ReviewStatisticsSourceSelector({
             options={[
                 { value: 'anki', label: ankiLabel },
                 { value: 'waniKani', label: waniKaniLabel },
+                { value: 'savi', label: 'Savi' },
             ]}
         />
     );

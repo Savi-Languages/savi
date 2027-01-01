@@ -9,6 +9,7 @@ import { captions, translationPreference } from "./extension-captions.mjs";
 import { recoveryAlerts, updateRecovery } from "./extension-recovery.mjs";
 import { clipEditor, savedClipProfile } from "./extension-clips.mjs";
 import { subtitleReadings } from "./extension-readings.mjs";
+import { extensionStats } from "./extension-stats.mjs";
 
 checkWorkspace();
 const web = createRequire(resolve("apps/web/package.json"));
@@ -305,6 +306,7 @@ try {
   await spotifyReading(page);
   for (const width of [390, 1280]) await clipEditor(browser, expect, width);
   await subtitleReadings(browser, expect);
+  await extensionStats(browser, expect);
 } finally {
   await browser.close();
 }

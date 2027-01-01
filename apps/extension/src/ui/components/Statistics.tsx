@@ -22,6 +22,7 @@ import BarChartIcon from '@mui/icons-material/BarChart';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import PictureInPictureAltIcon from '@mui/icons-material/PictureInPictureAlt';
 import Link from '@mui/material/Link';
+import PersonalStats from '@/savi/watch-review/PersonalStats';
 import { StatisticsSelector } from './statistics/presentation';
 import { TrackSnapshot } from './statistics/TrackSnapshot';
 import type { SentenceDialogState } from './statistics/types';
@@ -220,6 +221,7 @@ export default function Statistics({
                 ...(sx ?? {}),
             }}
         >
+            <PersonalStats key={settings.saviCloudUrl} cloudUrl={settings.saviCloudUrl ?? ''} />
             {!loadingSnapshots && !hasSnapshots && (
                 <Stack
                     spacing={2}
@@ -319,6 +321,7 @@ export default function Statistics({
                     </Box>
                     {trackSnapshot && statisticsSnapshot && (
                         <TrackSnapshot
+                            cloudUrl={settings.saviCloudUrl ?? ''}
                             trackSnapshot={trackSnapshot}
                             statisticsSnapshot={statisticsSnapshot}
                             onSelectedRewatchChanged={handleSelectedRewatchChanged}
