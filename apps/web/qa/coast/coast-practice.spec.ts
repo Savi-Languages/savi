@@ -114,11 +114,14 @@ test("a private spoken reply supports replay or a typed fallback", async ({
   await expect(section).toBeVisible();
   await page.getByLabel("Your response").fill("A draft to keep");
   const source = page.locator(".coast-practice > audio");
+  const voice = page.getByRole("button", { name: "Play sentence" });
+  await expect(voice).toBeEnabled();
   await source.evaluate((el: HTMLAudioElement) => {
     el.muted = true;
     el.playbackRate = 0.5;
   });
   await act("Play original");
+  await expect(voice).toBeDisabled();
   await expect
     .poll(() => source.evaluate((el: HTMLAudioElement) => el.currentTime))
     .toBeGreaterThan(0);
@@ -132,6 +135,7 @@ test("a private spoken reply supports replay or a typed fallback", async ({
       "Microphone unavailable. You can type or skip.",
     );
     await expect(audio).toHaveCount(0);
+    await expect(voice).toBeEnabled();
     expect(await state()).toEqual([]);
     await inspect();
     await act("Skip speaking");
@@ -143,6 +147,7 @@ test("a private spoken reply supports replay or a typed fallback", async ({
     return;
   }
   await expect(section.getByText("Recording…")).toBeVisible();
+  await expect(voice).toBeDisabled();
   await expect(
     section.getByRole("button", {
       name: "Play original",
@@ -154,12 +159,14 @@ test("a private spoken reply supports replay or a typed fallback", async ({
   expect((await state())[0].state).toBe("live");
   await act("Stop recording");
   await expect(audio).toHaveAttribute("src", /^blob:/);
+  await expect(voice).toBeEnabled();
   expect((await state())[0].state).toBe("ended");
   await audio.evaluate(async (el: HTMLAudioElement) => {
     el.muted = true;
     el.loop = true;
     await el.play();
   });
+  await expect(voice).toBeDisabled();
   await act("Play original");
   await expect(audio).toHaveJSProperty("paused", true);
   await expect(source).toHaveJSProperty("paused", false);
@@ -174,6 +181,7 @@ test("a private spoken reply supports replay or a typed fallback", async ({
   await expect(section.getByText("Recording…")).toBeVisible();
   await expect(audio).toHaveCount(0);
   await act("Discard");
+  await expect(voice).toBeEnabled();
   expect((await state()).map((track) => track.state)).toEqual([
     "ended",
     "ended",

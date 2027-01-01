@@ -8,6 +8,8 @@ import {
   screen,
 } from "@testing-library/react";
 import LocalReply from "./LocalReply";
+import { stopSpeaking } from "../lib/speech";
+vi.mock("../lib/speech", () => ({ stopSpeaking: vi.fn() }));
 const quiet = vi.hoisted(() => vi.fn());
 vi.mock("../lib/selfAudio", () => ({ holdSelfAudio: () => quiet }));
 const release = vi.fn();
@@ -71,6 +73,29 @@ function hideTab() {
   vi.spyOn(document, "hidden", "get").mockReturnValue(true);
   fireEvent(document, new Event("visibilitychange"));
 }
+
+it("blocks speech only while capturing or hearing the take", async () => {
+  const busy = vi.fn();
+  render(<LocalReply onAudioBusy={busy} />);
+  click("Record reply");
+  await screen.findByText("Stop recording");
+  expect(busy).toHaveBeenLastCalledWith(true);
+  click("Stop recording");
+  const player = await screen.findByLabelText("Replay your reply");
+  expect(busy).toHaveBeenLastCalledWith(false);
+  vi.mocked(stopSpeaking).mockClear();
+  fireEvent.play(player);
+  expect(stopSpeaking).toHaveBeenCalled();
+  expect(busy).toHaveBeenLastCalledWith(true);
+  fireEvent.pause(player);
+  expect(busy).toHaveBeenLastCalledWith(false);
+  fireEvent.play(player);
+  fireEvent.ended(player);
+  expect(busy).toHaveBeenLastCalledWith(false);
+  fireEvent.play(player);
+  click("Discard");
+  expect(busy).toHaveBeenLastCalledWith(false);
+});
 
 it.each(["change scene", "leave", "discard", "hide page", "hide tab"])(
   "stops replay and releases its hold on %s",

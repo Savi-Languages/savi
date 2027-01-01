@@ -15,6 +15,11 @@ const mocks = vi.hoisted(() => ({
   server: "local",
 }));
 vi.mock("../lib/appLang", () => ({ useAppLang: () => "ja" }));
+vi.mock("../lib/speech", async (original) => ({
+  ...(await original<typeof import("../lib/speech")>()),
+  speak: vi.fn(),
+  stopSpeaking: vi.fn(),
+}));
 vi.mock("../lib/instances", () => ({
   daemonApi: { hasBaseUrl: false },
   api: {
@@ -76,6 +81,7 @@ import type { WatchReviewItem } from "../lib/watchReview";
 import { resolveAudioUrl, resolveSidecar } from "../lib/audioSource";
 import { api } from "../lib/instances";
 import { immersionLibrary } from "../lib/immersion";
+import { speak, stopSpeaking } from "../lib/speech";
 afterEach(() => {
   cleanup();
   mocks.server = "local:" + crypto.randomUUID();
@@ -127,6 +133,10 @@ it("practices only the saved line at its edited recording time", async () => {
   expect(picker.textContent).not.toContain(saved.lineText);
   fireEvent.click(screen.getByRole("button", { name: "Practice this line" }));
   const original = await screen.findByRole("button", { name: "Play original" });
+  const voice = screen.getByLabelText("Play sentence") as HTMLButtonElement;
+  fireEvent.click(voice);
+  expect(speak).toHaveBeenCalledWith(saved.lineText, "ja");
+  vi.mocked(stopSpeaking).mockClear();
   expect(play).not.toHaveBeenCalled();
   const audio = view.container.querySelector("audio")!;
   Object.defineProperty(audio, "readyState", { value: 1 });
@@ -134,13 +144,69 @@ it("practices only the saved line at its edited recording time", async () => {
     fireEvent.click(original);
   });
   expect(audio.currentTime).toBe(2);
+  expect(stopSpeaking).toHaveBeenCalled();
+  expect(voice.disabled).toBe(true);
+  fireEvent.click(voice);
+  expect(speak).toHaveBeenCalledOnce();
   expect(play).toHaveBeenCalledTimes(1);
   audio.currentTime = 3.65;
   fireEvent.timeUpdate(audio);
   expect(audio.currentTime).toBe(3.5);
+  expect(voice.disabled).toBe(false);
   expect(mocks.request).not.toHaveBeenCalled();
   play.mockRestore();
 });
+
+it("silences speech before requesting the mic and when leaving", async () => {
+  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+  const request = vi.fn(() => new Promise<MediaStream>(() => {}));
+  vi.stubGlobal("MediaRecorder", class {});
+  vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: request } });
+  try {
+    render(createElement(ImmersionStudio, { onBack: () => {} }));
+    fireEvent.click(screen.getByRole("button", { name: /Try a reply/ }));
+    const voice = (await screen.findByLabelText(
+      "Play sentence",
+    )) as HTMLButtonElement;
+    fireEvent.click(voice);
+    vi.mocked(stopSpeaking).mockClear();
+    fireEvent.click(screen.getByText("Record reply"));
+    expect(request).toHaveBeenCalledOnce();
+    expect(stopSpeaking).toHaveBeenCalledBefore(request);
+    expect(voice.disabled).toBe(true);
+    fireEvent.click(voice);
+    expect(speak).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByText("Discard"));
+    expect(voice.disabled).toBe(false);
+    fireEvent.click(voice);
+    expect(speak).toHaveBeenCalledTimes(2);
+    vi.mocked(stopSpeaking).mockClear();
+    fireEvent.click(screen.getByLabelText("Back to Practice"));
+    expect(stopSpeaking).toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each(["pagehide", "visibilitychange"])(
+  "stops the spoken sentence on %s",
+  async (event) => {
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+    render(createElement(ImmersionStudio, { onBack: () => {} }));
+    fireEvent.click(screen.getByRole("button", { name: /Try a reply/ }));
+    fireEvent.click(await screen.findByLabelText("Play sentence"));
+    expect(speak).toHaveBeenCalledOnce();
+    vi.mocked(stopSpeaking).mockClear();
+    if (event === "pagehide") fireEvent(window, new Event(event));
+    else {
+      const hidden = vi.spyOn(document, "hidden", "get");
+      hidden.mockReturnValue(true);
+      fireEvent(document, new Event(event));
+      hidden.mockRestore();
+    }
+    expect(stopSpeaking).toHaveBeenCalled();
+  },
+);
 
 it("never autoplays another recording after the original ends", async () => {
   vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});

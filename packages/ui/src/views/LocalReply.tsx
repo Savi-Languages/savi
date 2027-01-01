@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { startRecording, type Recording } from "../lib/chat/mic";
 import { holdSelfAudio } from "../lib/selfAudio";
+import { stopSpeaking } from "../lib/speech";
 import {
   useOriginalLine,
   type OriginalLine,
@@ -10,10 +11,12 @@ import "../coast/local-reply.css";
 export default function LocalReply({
   pause,
   original,
+  onAudioBusy,
   conversation = false,
 }: {
   pause?: () => void;
   original?: OriginalLine | null;
+  onAudioBusy?: (busy: boolean) => void;
   conversation?: boolean;
 }) {
   const [status, show] = useState<
@@ -22,12 +25,19 @@ export default function LocalReply({
   const [error, fail] = useState("");
   const source = useOriginalLine(original, fail);
   const [clip, listen] = useState("");
+  const [replaying, setReplaying] = useState(false);
+  const capturing = status !== "ready" && status !== "skipped";
+  const busy = capturing || replaying || source.playing;
+  useLayoutEffect(() => {
+    onAudioBusy?.(busy);
+  }, [busy, onAudioBusy]);
   const url = useRef("");
   const recording = useRef<Recording>(undefined);
   const ticket = useRef(0);
   const audio = useRef<HTMLAudioElement>(null);
   const release = useRef<() => void>(undefined);
   function quiet() {
+    setReplaying(false);
     release.current?.();
     release.current = undefined;
   }
@@ -50,6 +60,7 @@ export default function LocalReply({
   // Pause playback before React detaches the audio element on a scene change.
   useLayoutEffect(() => {
     function leave() {
+      stopSpeaking();
       discard();
     }
     function hidden() {
@@ -84,6 +95,7 @@ export default function LocalReply({
     }
   }
   async function begin() {
+    stopSpeaking();
     discard();
     pause?.();
     const id = ticket.current;
@@ -153,8 +165,10 @@ export default function LocalReply({
               ref={audio}
               src={clip}
               onPlay={() => {
+                stopSpeaking();
                 source.stop();
                 quiet();
+                setReplaying(true);
                 release.current = holdSelfAudio();
               }}
               onPause={quiet}
@@ -171,6 +185,7 @@ export default function LocalReply({
                 disabled={status !== "ready"}
                 onClick={() => {
                   if (source.playing) return source.stop();
+                  stopSpeaking();
                   audio.current?.pause();
                   quiet();
                   fail("");

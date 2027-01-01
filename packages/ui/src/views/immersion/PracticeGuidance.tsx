@@ -7,7 +7,8 @@ import LoadingLabel from "../LoadingLabel";
 import SubtitleContext from "../SubtitleContext";
 import Icon from "../Icon";
 import type { SidecarLine } from "../../lib/types";
-import type { ReactNode } from "react";
+import { useLayoutEffect, useState, type ReactNode } from "react";
+import { stopSpeaking } from "../../lib/speech";
 import type {
   useImmersionStudio,
   Answer,
@@ -53,6 +54,8 @@ export function SpeakPracticePrompt({
   ask(task: "prompt" | "feedback"): Promise<void>;
   recording: ReactNode;
 }) {
+  const [audioBusy, setAudioBusy] = useState(false);
+  useLayoutEffect(() => stopSpeaking, [episodeId, index, line.text, lang]);
   return (
     <>
       <div className="practice-art small" />
@@ -62,6 +65,7 @@ export function SpeakPracticePrompt({
         line={line.text}
         lang={lang}
         focus=""
+        speechDisabled={audioBusy}
       />
       <button
         className="practice-soft"
@@ -117,6 +121,7 @@ export function SpeakPracticePrompt({
         ])}
         pause={pause}
         original={original}
+        onAudioBusy={setAudioBusy}
       />
       <label className="flex flex-col gap-2">
         Your response
