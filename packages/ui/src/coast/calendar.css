@@ -165,8 +165,10 @@ dialog.reading-dialog.coast-dialog .coast-calendar button {
 }
 
 .calendar-days [aria-current="date"] span {
-  outline: 2px solid var(--coast-focus);
-  outline-offset: 1px;
+  /* Leave the inner outline available for reading and sync status. */
+  box-shadow:
+    0 0 0 1px var(--coast-surface),
+    0 0 0 3px var(--coast-focus);
 }
 dialog.reading-dialog.coast-dialog .calendar-days button:focus-visible {
   outline: 2px solid var(--coast-focus);

@@ -119,9 +119,17 @@ test("keeps queued and reading-only days separate after retry", async ({
   await expect(dates).toHaveCount(28);
   await expect(dates.last()).toHaveAttribute("aria-label", /Sync pending/);
   await expect(dates.last()).toHaveAttribute("data-pending", "true");
+  const today = dates.last().locator("span");
+  await expect(today).toHaveCSS("outline-style", "dashed");
+  await expect(today).not.toHaveCSS("box-shadow", "none");
   await expect(dates.nth(26)).toHaveAttribute("aria-label", /Reading/);
   await expect(dates.nth(25)).toHaveAttribute("aria-label", /Rest day/);
   await dates.nth(26).click();
+  await expect(today).toHaveCSS("outline-style", "dashed");
+  await expect(dates.nth(26).locator("span")).toHaveCSS(
+    "outline-style",
+    "solid",
+  );
   await expect(dialog.getByText("12 word encounters")).toBeVisible();
   await expect(dialog.getByText("Reading · No measured time")).toBeVisible();
   await expect(dialog.getByText("0 days", { exact: true })).toHaveCount(2);
