@@ -162,9 +162,9 @@ it(
       screen.getByRole("button", { name: "Suggest matches with AI" }),
     );
     await screen.findByText("A special is numbered differently.");
-    const [confirm, match] = screen.getAllByRole(
-      "checkbox",
-    ) as HTMLInputElement[];
+    // The result text can mount before ReadingDialog opens the sheet.
+    const [confirm, match] =
+      await screen.findAllByRole<HTMLInputElement>("checkbox");
     expect(confirm.checked).toBe(false);
     expect(match.disabled).toBe(true);
     fireEvent.click(confirm);
