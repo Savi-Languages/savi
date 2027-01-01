@@ -87,13 +87,30 @@ it("loads, resumes and advances a mix through the native adapter", async () => {
     await state(second.id, 5.5);
     expect(mock.play).toHaveBeenLastCalledWith({ id: second.id });
     await state(second.id, 6, true);
+    await act(async () => button("Pause mix")!.click());
+    expect(button("Play mix")).toBeTruthy();
+    // A snapshot queued before the pause must not restart the mix.
+    await state(second.id, 6.5, true);
+    expect(button("Play mix")).toBeTruthy();
+    await state(second.id, 9, false, true);
+    expect(host.textContent).not.toContain("Mix complete");
+    expect(JSON.parse(localStorage.getItem(key)!).position.offset).toBe(500);
+    await act(async () => button("Play mix")!.click());
+    expect(mock.seek).toHaveBeenLastCalledWith({ id: second.id, position: 6 });
+    expect(mock.play).toHaveBeenCalledTimes(3);
+    await state(second.id, 6, true);
+    await act(async () => button("Pause mix")!.click());
+    // Once the service reports the pause, accept lock-screen Play again.
+    await state(second.id, 6);
+    await state(second.id, 6.4, true);
+    expect(button("Pause mix")).toBeTruthy();
     await state(second.id, 9, false, true);
     expect(host.textContent).toContain("Mix complete");
     expect(JSON.parse(localStorage.getItem(key)!).position).toEqual({
       index: 0,
       offset: 0,
     });
-    expect(mock.play).toHaveBeenCalledTimes(2);
+    expect(mock.play).toHaveBeenCalledTimes(3);
   } finally {
     await act(async () => root.unmount());
     host.remove();

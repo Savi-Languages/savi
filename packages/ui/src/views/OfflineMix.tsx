@@ -323,6 +323,7 @@ export default function OfflineMix({
       };
       const tick = () => sample(false);
       const onEnded = () => {
+        if (!playIntent.current) return;
         if (Math.round(player.currentTime * 1000) + 80 < clip.end)
           handleError();
         else complete();
@@ -355,6 +356,10 @@ export default function OfflineMix({
           const begin = () => {
             if (!playIntent.current || id !== playRequest || !permitted())
               return;
+            // An EOF queued before Pause can arrive after the saved cursor.
+            if (player.ended)
+              player.currentTime =
+                (clip.start + latest.current.position.offset) / 1000;
             void player.play().then(
               () => {
                 started = true;

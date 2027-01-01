@@ -81,6 +81,7 @@ class NativeAudio extends NativeMediaClock {
   private loading = Promise.resolve();
   private readiness = Promise.resolve();
   private playIntent = 0;
+  private pendingClipPause = false;
   private queueIntent = 0;
   private queued: {
     src: string;
@@ -128,6 +129,12 @@ class NativeAudio extends NativeMediaClock {
       s.episodeId !== this.queued?.info.episodeId
     )
       return;
+    // Native state can already be in flight when the user pauses a clip.
+    // Wait for its paused state before accepting lock-screen Play again.
+    if (this.pendingClipPause) {
+      if (s.playing && !s.error) return;
+      this.pendingClipPause = false;
+    }
     this.stateRevision++;
     this.heardTracking = s.heardTracking === true;
     this.heardEpisodeId = s.episodeId;
@@ -184,6 +191,7 @@ class NativeAudio extends NativeMediaClock {
   private materialized: { dispose(): Promise<void> } | null = null;
   load(resumeMs?: number, preserveQueue = false) {
     if (this.disposed) return;
+    this.pendingClipPause = false;
     this.lastSeek = Promise.resolve();
     const gen = ++this.generation;
     const episode = this.options.resumeEpisodeId;
@@ -301,6 +309,7 @@ class NativeAudio extends NativeMediaClock {
       });
   }
   async play() {
+    this.pendingClipPause = false;
     return this.playNative(true);
   }
   async prepareClipSeek(seek: () => void, allowRecovery = true): Promise<void> {
@@ -487,13 +496,18 @@ class NativeAudio extends NativeMediaClock {
     return this.options.keepAlive ? this.sleepDeadline : undefined;
   }
   pause() {
-    this.playIntent++;
+    const intent = ++this.playIntent;
+    this.pendingClipPause = this.options.endMs != null && this.readyState > 0;
     this.stateRevision++;
     if (!this.paused) {
       this.paused = true;
       this.dispatchEvent(new Event("pause"));
     }
-    void player.pause({ id: this.id }).catch(() => this.refresh());
+    void player.pause({ id: this.id }).catch(() => {
+      if (this.playIntent !== intent) return;
+      this.pendingClipPause = false;
+      return this.refresh();
+    });
   }
   removeAttribute(name: string) {
     if (name === "src") this.src = "";

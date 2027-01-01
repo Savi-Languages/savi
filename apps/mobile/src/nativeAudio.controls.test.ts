@@ -227,6 +227,34 @@ it("keeps a seek from an ended handler across duplicate native reports", () => {
   audio.dispose();
 });
 
+it("allows replay and recovers from a failed clip pause", async () => {
+  const audio = nativeAudio("file:///synthetic.m4a", { endMs: 5000 });
+  audio.load();
+  await vi.waitFor(() => expect(mock.load).toHaveBeenCalledOnce());
+  const id = mock.load.mock.calls[0][0].id;
+  const state = {
+    id,
+    position: 2,
+    duration: 10,
+    ready: true,
+    playing: true,
+    ended: false,
+  };
+  mock.callback!(state);
+  audio.pause();
+  await audio.play();
+  mock.callback!({ ...state, position: 2.1 });
+  expect(audio.paused).toBe(false);
+  expect(audio.currentTime).toBe(2.1);
+  mock.pause.mockRejectedValueOnce(new Error("Pause failed"));
+  mock.status.mockResolvedValueOnce({ ...state, position: 2.3 });
+  audio.pause();
+  expect(audio.paused).toBe(true);
+  await vi.waitFor(() => expect(audio.paused).toBe(false));
+  expect(audio.currentTime).toBe(2.3);
+  (audio as any).dispose();
+});
+
 it("holds play for an outstanding seek and cancels it on pause", async () => {
   const audio = nativeAudio("file:///episode.m4a") as any;
   audio.load();
