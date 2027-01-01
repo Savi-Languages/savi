@@ -23,6 +23,7 @@ Path params: none.
 | `fromMs` | integer (i64) | **yes** | Window start, epoch ms (UTC). **Inclusive.** |
 | `toMs` | integer (i64) | **yes** | Window end, epoch ms (UTC). **Exclusive.** Must be `> fromMs`, and the window may not exceed **730 days**. |
 | `lang` | string | no | Language filter; omitted = every language. |
+| `includeReading` | boolean | no | Set to `true` for the calendar. Available for `ja` or all languages on windows of up to 91 days starting at or after the Unix epoch. |
 | `bucketMs` | integer (i64) | no | Bucket width; defaults to `900000` (15 minutes). Must be positive. |
 
 **Why 15 minutes by default.** Every UTC offset in real-world use is a whole multiple of 15 minutes (+05:30 India, +05:45 Nepal, +12:45 Chatham, −03:00 Argentina), so a local midnight always falls exactly on a bucket boundary. That makes the client's day-cutting lossless for every zone. Pick a coarser `bucketMs` only if you know your consumer never cuts days.
@@ -71,6 +72,7 @@ The client computes `fromMs`/`toMs` from its **own local midnights** rather than
 | --- | --- | --- |
 | `buckets` | array | One entry per `(bucketStartMs, kind)` pair with time in it. **Sparse** — empty buckets are absent, so the client zero-fills what it renders. Ordered by `(bucketStartMs, kind)`. |
 | `bucketMs` | integer | The width actually used (echoes the request or the default). |
+| `readingWordEncounters` | optional array | Each row contains `bucketStartMs` and `count` for a fixed 15-minute UTC bucket. An empty array means no recorded encounters. An absent field means the count is unavailable. |
 | `totals` | `EngagementByKind` | Window totals per kind. Explicit fields, not a map, so a sixth kind is a compile error in every consumer rather than a silent zero. |
 | `topSources` | array | Heaviest provenances, engaged-ms descending, capped at 20. Sessions with no `source` are omitted. |
 | `speech` | `SpeechByKind` | **SV-30 measured WPM.** Per-kind sums of `speakingMs`/`spokenTokenCount` over sessions that carry them. Measured WPM for a kind filter = Σ tokens ÷ (Σ ms / 60000). Sessions without stats (all pre-SV-30 history) contribute nothing — **a zero sum means "no data", never 0 WPM**. Summed *after* the per-app reclassification below, so a drilled app's speech lands under `flashcard`, out of watch/relisten averages. |
@@ -78,6 +80,15 @@ The client computes `fromMs`/`toMs` from its **own local midnights** rather than
 Note in the example that **one episode appears twice**, as `watch` and as `listen`. That is correct and is the point of the split: the user watched it with the tab focused, then let it play while doing something else. `kind` is the *depth* axis, `source` the *method* axis.
 
 ## Behaviour
+
+Reader records selected Japanese word encounters during visible reading.
+The calendar counts the authenticated learner’s `reader:read` events in
+the requested window. Retried IDs count once. Separate encounters with
+the same word can each count. Listening, review and other sources stay
+out of this count. Word text and book details stay out of the response.
+These counts leave measured time and streak credit unchanged.
+The additional query runs only when requested and supported. A failed
+count query leaves the regular time report available.
 
 - Reads sessions whose `startedAtMs` falls in `[fromMs, toMs)` and folds them via savi-core's `bucket_over` / `totals_over` / `top_sources_over`. Level 2 lives in savi-core so the daemon and the cloud cannot diverge — and so the fold is unit-testable without a database.
 - **Pre-aggregated in the store.** Postgres `GROUP BY`s to `(bucket, kind, lang, source)` and returns a few hundred rows rather than every session, via `Store::sessions_rolled_up`. The folds above are unchanged and give identical answers: `bucket_over` attributes a session wholly to its `startedAtMs` bucket (it never splits one across buckets), and all four folds are sums keyed on subsets of that grain, so they cannot tell a group from the rows it replaces.

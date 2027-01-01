@@ -8,6 +8,7 @@ import {
 } from "./localDays";
 
 export type WindowResult = {
+  reading?: ReadonlyMap<string, number>;
   days: LocalDay[];
   current: number;
   lowerBound: boolean;

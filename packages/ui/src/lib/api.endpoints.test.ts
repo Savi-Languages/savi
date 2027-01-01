@@ -1,6 +1,23 @@
 import { makeClient } from "./api.testFixtures";
 import { describe, expect, it } from "vitest";
-import { ApiError, BASE_URL_KEY, TOKEN_KEY } from "./api";
+import { ApiClient, ApiError, BASE_URL_KEY, TOKEN_KEY } from "./api";
+import { MemoryStorage } from "./api.testFixtures";
+
+it("marks only offline engagement responses as cached", async () => {
+  let offline = true;
+  const client = new ApiClient({
+    storage: new MemoryStorage(),
+    defaultOrigin: "http://default.local",
+    fetchFn: async () =>
+      new Response('{"buckets":[]}', {
+        headers: offline ? { "x-savi-offline": "1" } : {},
+      }),
+  });
+  const params = { fromMs: 0, toMs: 900000 };
+  expect((await client.engagementStats(params)).offline).toBe(true);
+  offline = false;
+  expect((await client.engagementStats(params)).offline).toBeUndefined();
+});
 
 it("passes the engagement signal only to the transport", async () => {
   const { client, calls } = makeClient();
@@ -14,6 +31,16 @@ it("passes the engagement signal only to the transport", async () => {
   expect(calls.map((c) => c.url)).toEqual([url, url]);
   expect(calls[0].init?.signal).toBeUndefined();
   expect(calls[1].init?.signal).toBe(signal);
+});
+
+it("requests reading counts only for a calendar", async () => {
+  const { client, calls } = makeClient();
+  await client.engagementStats({
+    fromMs: 0,
+    toMs: 900000,
+    includeReading: true,
+  });
+  expect(new URL(calls[0].url).searchParams.get("includeReading")).toBe("true");
 });
 
 it("passes a capture hint only for ordinary sidecar reads", async () => {

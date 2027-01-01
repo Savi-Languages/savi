@@ -103,10 +103,39 @@ test("limits long history while measuring all 90 visible days", async ({
   await expect(dialog.getByText("Retry history")).toHaveCount(0);
 });
 
+test("keeps queued and reading-only days separate after retry", async ({
+  page,
+}) => {
+  const card = await stats(
+    page,
+    "streakDays=0&readerCalendar&pendingCalendar&recentOffline",
+  );
+  await expect(card).toContainText("Unavailable");
+  await card.click();
+  const dialog = page.getByRole("dialog", { name: "Streak calendar" });
+  await expect(dialog.getByText(/waiting to sync/)).toBeVisible();
+  await dialog.getByRole("button", { name: "Retry history" }).click();
+  const dates = dialog.locator(".calendar-days button");
+  await expect(dates).toHaveCount(28);
+  await expect(dates.last()).toHaveAttribute("aria-label", /Sync pending/);
+  await expect(dates.last()).toHaveAttribute("data-pending", "true");
+  await expect(dates.nth(26)).toHaveAttribute("aria-label", /Reading/);
+  await expect(dates.nth(25)).toHaveAttribute("aria-label", /Rest day/);
+  await dates.nth(26).click();
+  await expect(dialog.getByText("12 word encounters")).toBeVisible();
+  await expect(dialog.getByText("Reading · No measured time")).toBeVisible();
+  await expect(dialog.getByText("0 days", { exact: true })).toHaveCount(2);
+  await dialog.getByText("Show date list").click();
+  const rows = dialog.getByRole("list").getByRole("button");
+  await expect(rows.nth(0)).toContainText("Sync pending");
+  await expect(rows.nth(1)).toContainText("12 word encounters");
+  await expect(rows.nth(2)).toContainText("Rest day");
+});
+
 test("all 90 labels match the date list through touch and keys", async ({
   page,
 }, info) => {
-  const card = await stats(page, "streakDays=4");
+  const card = await stats(page, "streakDays=4&readerCalendar");
   const dialog = page.getByRole("dialog", { name: "Streak calendar" });
   const touch = info.project.use.hasTouch;
   await expect(card).toContainText("4 days");
@@ -146,6 +175,7 @@ test("all 90 labels match the date list through touch and keys", async ({
   );
   expect(actual).toEqual(labels);
   await expect(rows.first()).toContainText("Watching <1 min");
+  await expect(rows.nth(1)).toContainText("12 word encounters");
   await expect(rows.nth(4)).toContainText("Rest day");
   await rows.first().focus();
   for (const theme of ["light", "dark"]) {

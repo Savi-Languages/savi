@@ -77,6 +77,7 @@ export abstract class StudyClient extends ApiSession {
    *  which is the only layer that knows the viewer's real IANA timezone. */
   engagementStats(params: {
     lang?: string;
+    includeReading?: boolean;
     fromMs: number;
     toMs: number;
     bucketMs?: number;
@@ -89,6 +90,7 @@ export abstract class StudyClient extends ApiSession {
     if (params.lang) q.set("lang", params.lang);
     if (params.bucketMs !== undefined)
       q.set("bucketMs", String(params.bucketMs));
+    if (params.includeReading) q.set("includeReading", "true");
     return this.getJson<EngagementReport>(
       `/v2/stats/engagement?${q.toString()}`,
       params.signal,

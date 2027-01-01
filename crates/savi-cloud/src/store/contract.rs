@@ -416,6 +416,14 @@ pub trait Store: Send + Sync {
         projection_version: i32,
     ) -> anyhow::Result<SnapshotSave>;
 
+    /// Japanese Reader exposures by UTC quarter-hour. No word text or IDs.
+    async fn reader_counts(
+        &self,
+        user_id: &str,
+        from_ms: i64,
+        to_ms: i64,
+    ) -> anyhow::Result<Vec<(i64, i64)>>;
+
     /// Engagement sessions for the stats read, **pre-aggregated to
     /// `(bucket, kind, source)`** — one synthetic session per group, carrying
     /// the summed `engaged_ms` / `speaking_ms` / `spoken_token_count` and

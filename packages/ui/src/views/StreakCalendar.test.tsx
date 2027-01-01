@@ -99,6 +99,83 @@ it("moves by day and week across pages and stays inside the 90 days", () => {
   expect(selected().getAttribute("aria-current")).toBe("date");
 });
 
+it("marks only queued dates and preserves synced totals", () => {
+  const days = sample();
+  render(
+    <StreakCalendar
+      days={days}
+      streak={0}
+      close={vi.fn()}
+      pendingDays={new Set(days.slice(-2).map((d) => d.day))}
+    />,
+  );
+  expect(screen.getByText("Sync pending")).toBeTruthy();
+  expect(screen.getAllByRole("button", { name: /Sync pending/ })).toHaveLength(
+    2,
+  );
+  expect(screen.getAllByRole("button", { name: /Rest day/ })).toHaveLength(25);
+  expect(screen.getByText("2 days")).toBeTruthy();
+  fireEvent.click(
+    screen.getByRole("button", { name: /Active, 8 min.*Sync pending/ }),
+  );
+  expect(screen.getByText("Active day · Sync pending")).toBeTruthy();
+  expect(screen.getByText("4 min")).toBeTruthy();
+  fireEvent.click(button("Show date list"));
+  expect(screen.getAllByText(/Sync pending/)).toHaveLength(2);
+});
+
+it("does not infer a rest day if local storage is unavailable", () => {
+  const retry = vi.fn();
+  render(
+    <StreakCalendar
+      days={sample()}
+      streak={0}
+      close={vi.fn()}
+      queueUnavailable
+      retry={retry}
+    />,
+  );
+  expect(screen.getByText("Sync status unavailable")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /Rest day/ })).toBeNull();
+  fireEvent.click(button("Retry history"));
+  expect(retry).toHaveBeenCalledTimes(1);
+});
+
+it("shows Reader encounters separately on timed and untimed dates", () => {
+  const days = sample();
+  const reading = new Map([
+    [days[89].day, 4],
+    [days[88].day, 1],
+  ]);
+  render(
+    <StreakCalendar days={days} streak={0} reading={reading} close={vi.fn()} />,
+  );
+  expect(screen.getByText("4 word encounters")).toBeTruthy();
+  expect(screen.getByText("Reading · No measured time")).toBeTruthy();
+  expect(screen.getByText("2 days")).toBeTruthy();
+  expect(screen.getByText("0 days")).toBeTruthy();
+  const current = screen.getByRole("button", { current: "date" });
+  expect(current.getAttribute("aria-label")).toMatch(/Reading/);
+  expect(current.getAttribute("aria-label")).not.toContain("Rest");
+  fireEvent.keyDown(current, { key: "ArrowLeft" });
+  expect(screen.getByText("1 word encounter")).toBeTruthy();
+  expect(screen.getByText("4 min")).toBeTruthy();
+  fireEvent.click(button("Show date list"));
+  const entries = within(screen.getByRole("list")).getAllByRole("button");
+  expect(entries[0].textContent).toContain("4 word encounters");
+  expect(entries[1].textContent).toContain("1 word encounter");
+  expect(entries[2].textContent).toContain("0 word encounters");
+});
+
+it("does not report zero Reader encounters with an older server", () => {
+  open();
+  fireEvent.keyDown(screen.getByRole("button", { current: "date" }), {
+    key: "ArrowLeft",
+  });
+  expect(screen.getByText("Count unavailable")).toBeTruthy();
+  expect(screen.queryByText("0 word encounters")).toBeNull();
+});
+
 it("identifies a cached view while new history is pending", () => {
   render(
     <StreakCalendar days={sample()} streak={0} checking close={vi.fn()} />,

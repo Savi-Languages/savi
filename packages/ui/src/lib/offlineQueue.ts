@@ -46,7 +46,19 @@ function randomId(): string {
   return `q-${Date.now().toString(36)}-${rand}`;
 }
 
+type ActivityListener = (state: "pending" | "synced") => void;
+
+function affectsCalendar(event: QueuedEvent) {
+  if (event.kind === "session")
+    return !event.payload.source?.startsWith("import:netflix:");
+  return (
+    event.kind === "vocabulary" &&
+    event.payload.encounters.some((e) => e.source === "reader:read")
+  );
+}
+
 export class OfflineQueue {
+  private readonly activityListeners = new Set<ActivityListener>();
   private draining = false;
   private drainingOwner: string | null | undefined;
   private followUp = false;
@@ -102,7 +114,58 @@ export class OfflineQueue {
           : payload,
     } as QueuedEvent;
     await this.store.put(event); // put-by-id: re-enqueueing the same id dedupes
+    if (affectsCalendar(event) && this.eligible(event))
+      this.notifyActivity("pending");
     return event;
+  }
+
+  onActivityChanged(listener: ActivityListener) {
+    this.activityListeners.add(listener);
+    return () => {
+      this.activityListeners.delete(listener);
+    };
+  }
+
+  private notifyActivity(state: "pending" | "synced") {
+    for (const listener of this.activityListeners) {
+      try {
+        listener(state);
+      } catch {
+        // A view cannot undo a durable write or block the next delivery.
+      }
+    }
+  }
+
+  /** Mark local days only. Retries may already be in the server totals. */
+  async pendingActivityStarts(lang: string): Promise<number[]> {
+    const owner = this.currentOwner();
+    const scope = this.currentScope();
+    const events = await this.store.getAll();
+    if (owner !== this.currentOwner() || scope !== this.currentScope())
+      throw Error("Account changed while reading activity");
+    const starts = new Set<number>();
+    for (const event of events) {
+      if (!affectsCalendar(event) || !this.eligible(event)) continue;
+      if (event.kind === "vocabulary") {
+        if (owner && event.payload.account !== owner) continue;
+        for (const e of event.payload.encounters) {
+          if (
+            e.source === "reader:read" &&
+            (!lang || e.lang === lang) &&
+            Number.isFinite(new Date(e.occurredAtMs).getTime())
+          )
+            starts.add(e.occurredAtMs);
+        }
+        continue;
+      }
+      if (event.kind !== "session") continue;
+      const { lang: language, startedAtMs, engagedMs } = event.payload;
+      if (lang && lang !== language) continue;
+      if (!Number.isFinite(engagedMs) || Math.round(engagedMs) <= 0) continue;
+      const start = Math.round(startedAtMs);
+      if (Number.isFinite(new Date(start).getTime())) starts.add(start);
+    }
+    return [...starts];
   }
 
   async pendingEpisodeGrades() {
@@ -224,6 +287,7 @@ export class OfflineQueue {
       return { posted: 0, remaining: await this.count() };
     }
     this.draining = true;
+    let activitySynced = false;
     this.waitingForDaemon = false;
     let denied: string | undefined;
     const missing = new Set<string>();
@@ -386,6 +450,8 @@ export class OfflineQueue {
             }
             await this.store.delete(event.id);
             posted += 1;
+            if (affectsCalendar(event) && this.eligible(event))
+              activitySynced = true;
           }
           const remaining = await this.count();
           if (!this.drainRequested || interrupted)
@@ -406,6 +472,7 @@ export class OfflineQueue {
         : deliver());
     } finally {
       this.draining = false;
+      if (activitySynced) this.notifyActivity("synced");
       // A refresh may have finished before the rejection arrived. Never
       // immediately retry the same rejected credential.
       if (denied && !this.followUp) {

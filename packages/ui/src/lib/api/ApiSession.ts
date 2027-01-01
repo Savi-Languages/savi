@@ -303,7 +303,10 @@ export abstract class ApiSession {
       );
     }
     const value = (await res.json()) as T;
-    if (path === "/v2/settings" && res.headers?.get("x-savi-offline") === "1") {
+    if (
+      (path === "/v2/settings" || path.startsWith("/v2/stats/engagement?")) &&
+      res.headers?.get("x-savi-offline") === "1"
+    ) {
       return { ...value, offline: true };
     }
     if (

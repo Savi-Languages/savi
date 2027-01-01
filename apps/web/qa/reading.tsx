@@ -5,7 +5,7 @@ import { sampleAudio } from "./sampleAudio";
 import { createRoot } from "react-dom/client";
 import { useState } from "react";
 import "../src/index.css";
-import { api, daemonApi, drive, positions } from "@ui/lib/instances";
+import { api, daemonApi, drive, positions, queue } from "@ui/lib/instances";
 import { useRoute, goBack } from "../../../packages/ui/src/lib/navigation";
 import { readingReviewItem } from "@ui/lib/readingStudy";
 import { ReadingAnkiQueue } from "@ui/lib/readingLocalTools";
@@ -102,6 +102,19 @@ if (fixtureOptions.has("legacyPosition")) {
   localStorage.setItem("savi.pos:" + showEpisodes[0].id, "6000");
 }
 api.setFetchFn(sampleFetch);
+if (fixtureOptions.has("pendingCalendar")) {
+  const start = new Date().setHours(0, 0, 0, 0);
+  void queue.enqueue("session", {
+    id: "calendar-pending",
+    kind: "listen",
+    lang: "ja",
+    startedAtMs: start,
+    endedAtMs: start + 60000,
+    engagedMs: 60000,
+    tzOffsetMin: 0,
+    createdAtMs: start + 60000,
+  });
+}
 daemonApi.setBaseUrl(
   fixtureOptions.has("legacyCloud") || fixtureOptions.has("cloudCard")
     ? ""

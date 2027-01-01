@@ -2,6 +2,44 @@ use super::fixtures::connect;
 use super::*;
 
 #[tokio::test]
+async fn calendar_buckets_only_the_owners_reader_words_on_postgres() {
+    let Some(store) = connect().await else { return };
+    let user = format!("itest-calendar-{}", uuid::Uuid::new_v4());
+    let base = 1_753_189_200_000i64;
+    let word = |lang: &str, source: &str, offset: i64| {
+        let mut hit = TokenEncounter::new(lang, "雨", Some(source.into()));
+        hit.occurred_at_ms = base + offset;
+        hit
+    };
+    let words = vec![
+        word("ja", "reader:read", -1),
+        word("ja", "reader:read", 0),
+        word("ja", "reader:read", 1),
+        word("ja", "reader:read", 900_000),
+        word("ja", "reader:read", 1_800_000),
+        word("ja", "reader:listen", 0),
+        word("es", "reader:read", 0),
+    ];
+    for expected in [7, 0] {
+        let batch = EventBatch {
+            encounters: words.clone(),
+            ..Default::default()
+        };
+        assert_eq!(store.ingest(&user, batch).await.unwrap().stored, expected);
+    }
+    let end = base + 1_800_000;
+    let counts = store.reader_counts(&user, base, end).await.unwrap();
+    assert_eq!(counts, vec![(base, 2), (base + 900_000, 1)]);
+    let other = format!("{user}-other");
+    assert!(store
+        .reader_counts(&other, base, end)
+        .await
+        .unwrap()
+        .is_empty());
+    store.purge_user_events_and_projection(&user).await.unwrap();
+}
+
+#[tokio::test]
 async fn offline_mix_retries_credit_only_listened_milliseconds() {
     use savi_core::engagement::{ActivityKind, EngagementSession};
 

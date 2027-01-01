@@ -1,5 +1,29 @@
 use super::*;
 
+pub(in crate::store) async fn reader_counts(
+    store: &PgStore,
+    user_id: &str,
+    from_ms: i64,
+    to_ms: i64,
+) -> anyhow::Result<Vec<(i64, i64)>> {
+    store.deallocate_all().await?;
+    // Each encounter ID is unique on ingest. Repeated exposures on
+    // separate passages count, even when they have the same surface.
+    Ok(sqlx::query_as::<_, (i64, i64)>(
+        "SELECT occurred_at_ms / $4::bigint * $4::bigint, COUNT(*)
+         FROM token_encounters
+         WHERE user_id = $1 AND lang = 'ja' AND source = 'reader:read'
+           AND occurred_at_ms >= $2 AND occurred_at_ms < $3
+         GROUP BY 1 ORDER BY 1",
+    )
+    .bind(user_id)
+    .bind(from_ms)
+    .bind(to_ms)
+    .bind(savi_core::engagement::DEFAULT_BUCKET_MS)
+    .fetch_all(&store.pool)
+    .await?)
+}
+
 pub(in crate::store) async fn sessions(
     store: &PgStore,
     user_id: &str,

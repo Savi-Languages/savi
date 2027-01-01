@@ -2,6 +2,64 @@ use super::fixtures::{app, get, post, send, session, T0};
 use super::*;
 
 #[tokio::test]
+async fn reader_counts_do_not_change_measured_time() {
+    use serde_json::json;
+    let app = app();
+    let encounter = |id: &str, source: &str, lang: &str, at: i64| {
+        json!({
+            "id": id, "lang":lang, "surface":"雨", "source":source,
+            "occurredAtMs":at, "createdAtMs":at
+        })
+    };
+    let data = json!({"encounters":[
+        encounter("early","reader:read","ja",T0-1),
+        encounter("a","reader:read","ja",T0),
+        encounter("b","reader:read","ja",T0+1),
+        encounter("c","reader:read","ja",T0+900_000),
+        encounter("audio","reader:listen","ja",T0),
+        encounter("other","reader:read","es",T0),
+        encounter("next","reader:read","ja",T0+1_800_000)
+    ]});
+    for stored in [7, 0] {
+        let (status, body) = send(&app, post("/v2/events", data.clone())).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["stored"], stored);
+    }
+    let url =
+        format!("/v2/stats/engagement?fromMs={T0}&toMs={}", T0 + 1_800_000);
+    let (_, basic) = send(&app, get(&url)).await;
+    assert!(basic.get("readingWordEncounters").is_none());
+    let calendar = format!("{url}&includeReading=true");
+    for lang in ["", "&lang=ja"] {
+        let (status, report) =
+            send(&app, get(&format!("{calendar}{lang}"))).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            report["readingWordEncounters"],
+            json!([
+                {"bucketStartMs":T0,"count":2},
+                {"bucketStartMs":T0+900_000,"count":1}
+            ])
+        );
+        assert_eq!(report["totals"], basic["totals"]);
+        assert_eq!(report["buckets"], json!([]));
+        assert!(!report.to_string().contains("雨"));
+    }
+    let (_, empty) =
+        send(&app, super::fixtures::get_as(&calendar, "other")).await;
+    assert_eq!(empty["readingWordEncounters"], json!([]));
+    let (_, other) = send(&app, get(&format!("{calendar}&lang=es"))).await;
+    assert!(other.get("readingWordEncounters").is_none());
+    let long = format!(
+        "/v2/stats/engagement?fromMs={T0}&toMs={}&includeReading=true",
+        T0 + 92 * 86_400_000
+    );
+    let (status, report) = send(&app, get(&long)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(report.get("readingWordEncounters").is_none());
+}
+
+#[tokio::test]
 async fn ingest_then_read_engagement_buckets() {
     let app = app();
 

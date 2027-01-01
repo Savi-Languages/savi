@@ -276,6 +276,11 @@ impl_store_backends! {
             ) -> Result<SnapshotSave>;
         }
         memory_events, postgres_engagement {
+            reader_counts(
+                user_id:&str,
+                from_ms:i64,
+                to_ms:i64,
+            ) -> Result<Vec<(i64,i64)>>;
             sessions_rolled_up(
                 user_id: &str,
                 lang: Option<&str>,

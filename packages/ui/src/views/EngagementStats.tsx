@@ -65,6 +65,8 @@ export default function EngagementStats({
     failed,
     retryStreak,
     checking,
+    pendingDays,
+    queueUnavailable,
     streakLabel,
     report,
     error,
@@ -85,7 +87,9 @@ export default function EngagementStats({
     }),
   }));
   const stale = failed === dayKey;
-  const cachedStreak = !!history && (stale || history.cachedStreak);
+  const cachedStreak =
+    !!history &&
+    (stale || history.cachedStreak || !!pendingDays?.size || queueUnavailable);
   const closeCalendar = () => setCalendar(false);
   const calendarView =
     calendar &&
@@ -93,10 +97,13 @@ export default function EngagementStats({
       <StreakCalendar
         key={dayKey}
         days={streakDays}
+        reading={history.reading}
         lowerBound={history.lowerBound}
         olderUnavailable={history.olderUnavailable}
         cachedStreak={cachedStreak}
         checking={checking}
+        pendingDays={pendingDays}
+        queueUnavailable={queueUnavailable}
         stale={stale}
         retry={retryStreak}
         streak={streak}
@@ -104,6 +111,12 @@ export default function EngagementStats({
       />
     ) : (
       <ReadingDialog sheet title="Streak calendar" onClose={closeCalendar}>
+        {!!pendingDays?.size && (
+          <p role="status">Practice on this device is waiting to sync.</p>
+        )}
+        {queueUnavailable && (
+          <p role="status">Could not check unsynced practice.</p>
+        )}
         {stale && !checking ? (
           <>
             <p role="alert">Streak history unavailable.</p>
@@ -312,6 +325,9 @@ export default function EngagementStats({
             if (cmd === "go:streak") setCalendar(true);
           }}
         >
+          {report?.offline && (
+            <p role="status">Showing last synced learning time.</p>
+          )}
           <TimeStats
             data={{
               language: languageLabel(lang),

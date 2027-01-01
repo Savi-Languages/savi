@@ -31,6 +31,9 @@ export default function StreakCalendar({
   olderUnavailable,
   cachedStreak,
   checking,
+  pendingDays,
+  reading,
+  queueUnavailable,
   stale,
   retry,
   close,
@@ -41,6 +44,9 @@ export default function StreakCalendar({
   olderUnavailable?: boolean;
   cachedStreak?: boolean;
   checking?: boolean;
+  pendingDays?: ReadonlySet<string>;
+  reading?: ReadonlyMap<string, number>;
+  queueUnavailable?: boolean;
   stale?: boolean;
   retry?: () => void;
   close: () => void;
@@ -55,9 +61,22 @@ export default function StreakCalendar({
   const day = range.find((d) => d.day === selected) ?? range[range.length - 1];
   const today = days.at(-1)?.day;
   const rows = activities(day);
+  const pending = (d: LocalDay) => pendingDays?.has(d.day);
+  function encounters(d: LocalDay) {
+    if (!reading) return "Count unavailable";
+    const n = reading.get(d.day) ?? 0;
+    return n + (n === 1 ? " word encounter" : " word encounters");
+  }
+  const unsettled = (d: LocalDay) =>
+    checking || stale || queueUnavailable || pending(d);
   function status(d: LocalDay) {
-    if (d.totalMs) return "Active, " + minutes(d.totalMs);
-    if (checking) return "Sync pending";
+    if (d.totalMs)
+      return (
+        "Active, " + minutes(d.totalMs) + (pending(d) ? " · Sync pending" : "")
+      );
+    if (pending(d) || checking) return "Sync pending";
+    if (queueUnavailable) return "Sync status unavailable";
+    if (reading?.get(d.day)) return "Reading · No measured time";
     return stale ? "History unavailable" : "Rest day";
   }
   function title(d: LocalDay) {
@@ -112,14 +131,25 @@ export default function StreakCalendar({
         {checking && !stale && !olderUnavailable && (
           <p role="status">Updating history. Showing last synced activity.</p>
         )}
-        {(stale || olderUnavailable) && (
+        {(stale || olderUnavailable || queueUnavailable) && (
           <div role="status">
-            {stale ? "Last synced history." : "Older history unavailable."}
+            {stale
+              ? "Last synced history."
+              : olderUnavailable
+                ? "Older history unavailable."
+                : null}
+            {queueUnavailable && " Could not check unsynced practice."}
             {!stale && cachedStreak && " Last synced streak."}
             <button disabled={checking} onClick={retry}>
               {checking ? "Checking history…" : "Retry history"}
             </button>
           </div>
+        )}
+        {!!pendingDays?.size && (
+          <p role="status">
+            Dashed dates have unsynced practice. Totals include only synced
+            activity.
+          </p>
         )}
         <div className="calendar-summary">
           <span>
@@ -158,6 +188,9 @@ export default function StreakCalendar({
                         .map(([name, ms]) => name + " " + minutes(ms))
                         .join(" · ")}
                     </span>
+                  )}
+                  {(!!d.totalMs || !!reading?.get(d.day)) && (
+                    <span>Reading · {encounters(d)}</span>
                   )}
                 </button>
               </li>
@@ -201,6 +234,10 @@ export default function StreakCalendar({
                   aria-label={title(d) + ", " + status(d)}
                   onKeyDown={(event) => move(event, d)}
                   data-active={d.totalMs > 0}
+                  data-pending={pending(d) || undefined}
+                  data-reading={
+                    (!d.totalMs && !!reading?.get(d.day)) || undefined
+                  }
                   onClick={() => select(d.day)}
                 >
                   <span>{date(d.day).getDate()}</span>
@@ -214,19 +251,19 @@ export default function StreakCalendar({
                   {label(day.day)}
                 </strong>
                 <strong>
-                  {!day.totalMs && (stale || checking)
-                    ? "—"
-                    : minutes(day.totalMs)}
+                  {!day.totalMs && unsettled(day) ? "—" : minutes(day.totalMs)}
                 </strong>
               </div>
               <p>
                 {day.totalMs
-                  ? "Active day"
-                  : checking || stale
+                  ? pending(day)
+                    ? "Active day · Sync pending"
+                    : "Active day"
+                  : unsettled(day) || reading?.get(day.day)
                     ? status(day)
                     : "Rest day · No measured activity"}
               </p>
-              {(day.totalMs > 0 || !(checking || stale)) && (
+              {(day.totalMs > 0 || !unsettled(day)) && (
                 <>
                   <div className="calendar-bar" aria-hidden="true">
                     {rows.map(([name, ms]) => (
@@ -244,12 +281,20 @@ export default function StreakCalendar({
                   </div>
                 </>
               )}
+              {(!!day.totalMs || !!reading?.get(day.day)) && (
+                <div className="calendar-row">
+                  Reading<b>{encounters(day)}</b>
+                </div>
+              )}
             </div>
           </>
         )}
         <p>
           Any measured activity counts. The current streak ends today in your
           local time zone. Imported estimates stay separate.
+          {reading &&
+            " Reading counts recorded Japanese word encounters in " +
+              "Reader. They add no time to your streak."}
         </p>
       </div>
     </ReadingDialog>

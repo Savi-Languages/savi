@@ -68,6 +68,29 @@ pub(super) async fn sessions(
     Ok(out)
 }
 
+pub(super) async fn reader_counts(
+    store: &InMemoryStore,
+    user_id: &str,
+    from_ms: i64,
+    to_ms: i64,
+) -> anyhow::Result<Vec<(i64, i64)>> {
+    use savi_core::engagement::DEFAULT_BUCKET_MS;
+    let mut counts = BTreeMap::new();
+    for (owner, _, word) in &store.inner.lock().unwrap().encounters {
+        let at = word.occurred_at_ms;
+        if owner == user_id
+            && word.lang == "ja"
+            && word.source.as_deref() == Some("reader:read")
+            && (from_ms..to_ms).contains(&at)
+        {
+            let bucket = at / DEFAULT_BUCKET_MS * DEFAULT_BUCKET_MS;
+            *counts.entry(bucket).or_insert(0) += 1;
+        }
+    }
+    store.count_served(counts.len());
+    Ok(counts.into_iter().collect())
+}
+
 pub(super) async fn sessions_rolled_up(
     store: &InMemoryStore,
     user_id: &str,

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
-import { api } from "../../lib/instances";
+import { api, queue } from "../../lib/instances";
 import {
   ZERO_BY_KIND,
   type EngagementReport,
@@ -46,6 +46,162 @@ afterEach(() => {
   api.setToken("");
   vi.restoreAllMocks();
   clearPageSnapshots();
+});
+
+it("keeps unsent sessions separate until a successful retry", async () => {
+  const service = vi.mocked(api.engagementStats).mockResolvedValue(result([]));
+  const send = vi
+    .spyOn(api, "postEvents")
+    .mockRejectedValueOnce(Error("offline"))
+    .mockResolvedValue({ stored: 0, maxSeq: 1 });
+  const view = renderHook(report);
+  await waitFor(() => expect(view.result.current.streakDays).toHaveLength(90));
+  await act(async () => {
+    await queue.enqueue("session", {
+      kind: "watch",
+      id: "watch-1",
+      startedAtMs: today,
+      endedAtMs: today + 65000,
+      engagedMs: 65000,
+      lang: "ja",
+      tzOffsetMin: 0,
+      createdAtMs: today + 65000,
+    });
+    await queue.drain(api, api);
+  });
+  expect(view.result.current.pendingDays).toEqual(new Set(["2026-07-15"]));
+  expect(view.result.current.windowTotal).toBe(0);
+  expect(view.result.current.streak).toBe(0);
+  expect(service).toHaveBeenCalledTimes(2);
+  service.mockResolvedValue(result(readings(1, 65000)));
+  await act(async () => {
+    await queue.drain(api, api);
+  });
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(service).toHaveBeenCalledTimes(4);
+  expect(view.result.current.pendingDays).toEqual(new Set());
+  expect(view.result.current.windowTotal).toBe(65000);
+  expect(view.result.current.streak).toBe(1);
+});
+
+it("uses local midnight and ignores an old account's queue read", async () => {
+  vi.mocked(api.engagementStats).mockResolvedValue(result([]));
+  const midnight = today + 4 * 3600000;
+  date(midnight, "America/New_York");
+  let release!: (starts: number[]) => void;
+  const starts = vi
+    .spyOn(queue, "pendingActivityStarts")
+    .mockReturnValueOnce(
+      new Promise<number[]>((resolve) => {
+        release = resolve;
+      }),
+    )
+    .mockResolvedValueOnce([
+      midnight - 1,
+      midnight,
+      midnight + day,
+      midnight - 90 * day,
+    ]);
+  const view = renderHook(report);
+  api.setToken("dev:second");
+  view.rerender();
+  await act(async () => release([midnight - 5 * day]));
+  expect(starts).toHaveBeenLastCalledWith("ja");
+  expect(view.result.current.pendingDays).toEqual(
+    new Set(["2026-07-14", "2026-07-15"]),
+  );
+});
+
+it("recovers a queue failure without hiding activity", async () => {
+  vi.mocked(api.engagementStats).mockResolvedValue(result(readings(2)));
+  vi.spyOn(queue, "pendingActivityStarts")
+    .mockRejectedValueOnce(Error("locked"))
+    .mockResolvedValueOnce([]);
+  const view = renderHook(report);
+  await waitFor(() => expect(view.result.current.streak).toBe(2));
+  expect(view.result.current.queueUnavailable).toBe(true);
+  await act(async () => view.result.current.retryStreak());
+  expect(view.result.current.queueUnavailable).toBe(false);
+  expect(view.result.current.streak).toBe(2);
+});
+
+it("counts Reader words by local day without increasing time", async () => {
+  const midnight = today + 4 * 3600000;
+  date(midnight, "America/New_York");
+  const service = vi.mocked(api.engagementStats).mockResolvedValue({
+    ...result([]),
+    readingWordEncounters: [
+      { bucketStartMs: midnight - 900000, count: 2 },
+      { bucketStartMs: midnight, count: 1 },
+      { bucketStartMs: midnight + 900000, count: 3 },
+      { bucketStartMs: midnight + day, count: 17 },
+    ],
+  });
+  const view = renderHook(report);
+  await waitFor(() => expect(view.result.current.streakDays).toHaveLength(90));
+  expect(view.result.current.history?.reading).toEqual(
+    new Map([
+      ["2026-07-14", 2],
+      ["2026-07-15", 4],
+    ]),
+  );
+  expect(service.mock.calls.filter(([q]) => q.includeReading)).toHaveLength(1);
+  expect(view.result.current.windowTotal).toBe(0);
+  expect(view.result.current.streak).toBe(0);
+  service.mockResolvedValue(result([]));
+  await act(async () => view.result.current.retryStreak());
+  expect(view.result.current.history?.reading).toBeUndefined();
+});
+
+it("keeps newer totals on native fallback", async () => {
+  const service = vi
+    .mocked(api.engagementStats)
+    .mockResolvedValue(result(readings(3)));
+  const view = renderHook(report);
+  await waitFor(() => expect(view.result.current.streak).toBe(3));
+  service.mockResolvedValue({ ...result(readings(1)), offline: true });
+  await act(async () => {
+    window.dispatchEvent(new Event("online"));
+  });
+  expect(view.result.current.failed).toBe(view.result.current.dayKey);
+  expect(view.result.current.streak).toBe(3);
+  expect(view.result.current.windowTotal).toBe(3600);
+  expect(view.result.current.report?.offline).toBe(true);
+});
+
+it("reloads once on returning to a tab drained elsewhere", async () => {
+  const service = vi.mocked(api.engagementStats).mockResolvedValue(result([]));
+  vi.spyOn(queue, "pendingActivityStarts")
+    .mockResolvedValueOnce([today])
+    .mockResolvedValueOnce([]);
+  const view = renderHook(report);
+  await waitFor(() => expect(view.result.current.pendingDays?.size).toBe(1));
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+  await act(async () => {
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  expect(service).toHaveBeenCalledTimes(2);
+  hidden.mockReturnValue(false);
+  service.mockResolvedValue(result(readings(1)));
+  await act(async () => {
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  expect(service).toHaveBeenCalledTimes(4);
+  expect(view.result.current.pendingDays?.size).toBe(0);
+  expect(view.result.current.streak).toBe(1);
+});
+
+it("labels offline history until an online retry", async () => {
+  const service = vi
+    .mocked(api.engagementStats)
+    .mockResolvedValue({ ...result(readings(1)), offline: true });
+  const view = renderHook(report);
+  await waitFor(() => expect(view.result.current.streak).toBe(1));
+  expect(view.result.current.failed).toBe(view.result.current.dayKey);
+  service.mockResolvedValue(result(readings(3)));
+  await act(async () => view.result.current.retryStreak());
+  expect(view.result.current.failed).toBe("");
+  expect(view.result.current.streak).toBe(3);
 });
 
 it("retries stalled reads and ignores late replies", async () => {

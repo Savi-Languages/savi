@@ -5,7 +5,8 @@ import {
   type WindowResult,
 } from "../../lib/streakWindow";
 import { withRequestTimeout } from "../../lib/requestTimeout";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { usePendingDays } from "./usePendingDays";
 import { api } from "../../lib/instances";
 import { usePageSnapshot } from "../../lib/usePageSnapshot";
 import { useLocalDay } from "../../lib/useLocalDay";
@@ -13,6 +14,7 @@ import { toSaviError, type SaviError } from "../../lib/saviError";
 import {
   foldToLocalDays,
   foldToLocalHours,
+  localDayOf,
   startOfLocalDay,
   type EngagementReport,
   type LocalDay,
@@ -47,28 +49,65 @@ export function useEngagementReport(lang: string, rangeDays: number) {
   const [failed, markFailed] = useState("");
   const [request, setRequest] = useState(0);
   const [checking, setChecking] = useState(true);
+  const refresh = useCallback(() => {
+    setChecking(true);
+    setRequest((n) => n + 1);
+    setRetry((n) => n + 1);
+  }, []);
+  const pending = usePendingDays(lang, timeZone, todayStart, request, refresh);
   function retryStreak() {
     if (!checking) setRequest((n) => n + 1);
   }
   const streakDays = history?.days ?? [];
   useEffect(() => {
     let active = true;
+    let offline = false;
+    let reading: Map<string, number> | undefined;
     const guard = guardAccount(api);
     setChecking(true);
     void streakWindow(todayStart, timeZone, async (fromMs, toMs) => {
       guard();
       if (!active) throw Error();
       const result = await withRequestTimeout((signal) =>
-        api.engagementStats({ lang: lang || undefined, fromMs, toMs, signal }),
+        api.engagementStats({
+          lang: lang || undefined,
+          fromMs,
+          toMs,
+          signal,
+          includeReading: toMs > todayStart && (!lang || lang === "ja"),
+        }),
       );
       guard();
+      if (result.offline) {
+        if (toMs <= todayStart) throw Error("Older history is offline");
+        offline = true;
+      }
+      if (toMs > todayStart && result.readingWordEncounters) {
+        reading = new Map();
+        for (const {
+          bucketStartMs: at,
+          count,
+        } of result.readingWordEncounters) {
+          if (
+            at < fromMs ||
+            at >= toMs ||
+            !Number.isSafeInteger(at) ||
+            !Number.isSafeInteger(count) ||
+            count <= 0
+          )
+            continue;
+          const day = localDayOf(at, timeZone);
+          reading.set(day, (reading.get(day) ?? 0) + count);
+        }
+      }
       return result.buckets;
     })
       .then((result) => {
         if (!active) return;
         guard();
-        markFailed("");
-        saveHistory(retainOlderHistory(result, history));
+        markFailed(offline ? dayKey : "");
+        if (offline && history) return;
+        saveHistory(retainOlderHistory({ ...result, reading }, history));
       })
       .catch(() => {
         if (active) markFailed(dayKey);
@@ -91,7 +130,8 @@ export function useEngagementReport(lang: string, rangeDays: number) {
     )
       .then((r) => {
         guard();
-        if (!cancelled) setReport(r);
+        if (!cancelled)
+          setReport(r.offline && report ? { ...report, offline: true } : r);
       })
       .catch((e: unknown) => {
         if (!cancelled)
@@ -155,7 +195,9 @@ export function useEngagementReport(lang: string, rangeDays: number) {
     toMs,
     failed,
     retryStreak,
-    checking,
+    checking: checking || pending.loading,
+    pendingDays: pending.days,
+    queueUnavailable: pending.unavailable,
     streakLabel,
     report,
     error,

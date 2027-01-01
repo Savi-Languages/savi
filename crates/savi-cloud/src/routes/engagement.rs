@@ -114,6 +114,8 @@ pub struct EngagementQuery {
     /// Bucket width in ms. Defaults to 15 minutes; see the response docs for
     /// why that specific grain.
     bucket_ms: Option<i64>,
+    #[serde(default)]
+    include_reading: bool,
 }
 
 /// `source` prefix of a date-only Netflix import session
@@ -131,6 +133,8 @@ pub struct ImportedDay {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EngagementReport {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reading_word_encounters: Option<Vec<ReadingCount>>,
     /// Date-only runtime estimates; never part of measured buckets, speech, or
     /// streaks.
     imported_days: Vec<ImportedDay>,
@@ -145,6 +149,13 @@ pub struct EngagementReport {
     /// stats contribute nothing here — a zero sum means "no data", and the
     /// client must not read it as 0 WPM.
     speech: SpeechByKind,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ReadingCount {
+    bucket_start_ms: i64,
+    count: i64,
 }
 
 /// `GET /v2/stats/engagement` — engaged learning time, in **UTC buckets**.
@@ -283,7 +294,32 @@ pub async fn get_stats_engagement(
         sessions.extend(bridge_deliberate_gaps(&raw, &deliberate));
     }
 
+    // Reader emits Japanese word exposures, not durations. Limit the
+    // optional rollup to the visible 90 days plus room for offset changes.
+    // Keep the time report useful if this independent read fails.
+    let reading_word_encounters = if q.include_reading
+        && matches!(q.lang.as_deref(), None | Some("ja"))
+        && q.from_ms >= 0
+        && q.to_ms - q.from_ms <= 91 * 86_400_000
+    {
+        state
+            .store
+            .reader_counts(&user, q.from_ms, q.to_ms)
+            .await
+            .ok()
+            .map(|rows| {
+                rows.into_iter()
+                    .map(|(bucket_start_ms, count)| ReadingCount {
+                        bucket_start_ms,
+                        count,
+                    })
+                    .collect()
+            })
+    } else {
+        None
+    };
     Ok(Json(EngagementReport {
+        reading_word_encounters,
         imported_days: imported
             .into_iter()
             .map(|(date, estimated_ms)| ImportedDay { date, estimated_ms })

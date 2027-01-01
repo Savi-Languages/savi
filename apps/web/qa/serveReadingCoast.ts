@@ -7,6 +7,8 @@ export function serveReadingCoast(
 ): Response | Promise<Response> | undefined {
   const { fixtureOptions, respond, forecast } = fixture;
   const { path, url, method, body } = request;
+  if (path === "/v2/events" && fixtureOptions.has("pendingCalendar"))
+    return respond({ error: "Synthetic upload unavailable" }, 503);
   if (fixtureOptions.has("coastHistory")) {
     if (path === "/v2/history/sessions") return respond({ sessions: [] });
     if (path === "/v2/shows/search") {
@@ -223,6 +225,13 @@ export function serveReadingCoast(
         fixtureOptions.set("olderOffline", "");
       }
       const n = Math.min(731, Number(fixtureOptions.get("streakDays")));
+      const previous = new Date();
+      previous.setDate(previous.getDate() - 1);
+      const readingWordEncounters =
+        fixtureOptions.has("readerCalendar") &&
+        url.searchParams.get("includeReading") === "true"
+          ? [{ bucketStartMs: previous.setHours(0, 0, 0, 0), count: 12 }]
+          : undefined;
       const buckets = Array.from({ length: n }, (_, i) => {
         const date = new Date();
         date.setHours(0, 0, 0, 0);
@@ -234,6 +243,7 @@ export function serveReadingCoast(
         };
       }).filter((b) => b.bucketStartMs >= from && b.bucketStartMs < to);
       return respond({
+        readingWordEncounters,
         buckets,
         bucketMs: 900000,
         topSources: [],

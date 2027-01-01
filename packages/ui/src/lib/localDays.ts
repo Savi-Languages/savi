@@ -54,6 +54,10 @@ export interface SpeechByKind {
 
 /** `GET /v2/stats/engagement`. */
 export interface EngagementReport {
+  /** A cached native response, not a fresh sync. */
+  offline?: boolean;
+  /** Reader word exposures in UTC buckets, separate from time. */
+  readingWordEncounters?: { bucketStartMs: number; count: number }[];
   /** Date-only imported runtime, separate from measured activity. */
   importedDays?: { date: string; estimatedMs: number }[];
   buckets: EngagementBucket[];
