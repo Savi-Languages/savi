@@ -59,6 +59,9 @@ for (const mode of ["mixed", "episode"]) {
       await expect(help.getByText("あす", { exact: true })).toBeVisible();
       await expect(alternate).toHaveText("Other reading あした");
       await expect(help).not.toContainText("whole word");
+      // Scrolling can put the first word under a stationary pointer.
+      await tomorrow.first().dispatchEvent("mouseover");
+      await expect(tomorrow.last()).toHaveAttribute("aria-expanded", "true");
       await button("Card details").click();
       const details = page.getByRole("dialog", { name: "Card details" });
       await expect(details).toBeVisible();

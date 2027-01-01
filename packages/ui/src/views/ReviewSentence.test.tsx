@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import {
+  createEvent,
   fireEvent,
   render,
   screen,
@@ -248,8 +249,32 @@ it("uses the selected occurrence even when both share a lookup", async () => {
   await screen.findByText("tomorrow");
   expect(screen.queryByText(/whole word/)).toBeTruthy();
   fireEvent.click(buttons[1]);
+  const move = (index: number, dx: number) => {
+    const event = createEvent.mouseMove(buttons[index]);
+    Object.defineProperty(event, "movementX", { value: dx });
+    fireEvent(buttons[index], event);
+  };
+  move(1, 1);
+  fireEvent.mouseEnter(buttons[0]);
+  move(0, 0);
+  expect(buttons[1].getAttribute("aria-expanded")).toBe("true");
   expect(screen.queryByText(/whole word/)).toBeNull();
   expect(screen.getByText("あす")).toBeTruthy();
+  move(0, 8);
+  expect(buttons[0].getAttribute("aria-expanded")).toBe("true");
+  fireEvent.mouseEnter(buttons[1]);
+  expect(buttons[1].getAttribute("aria-expanded")).toBe("true");
+  fireEvent.focus(buttons[0]);
+  expect(screen.queryByText(/whole word/)).toBeTruthy();
+  fireEvent.click(
+    screen.getByRole("button", { name: "Close word definition" }),
+  );
+  fireEvent.mouseEnter(buttons[1]);
+  expect(buttons[1].getAttribute("aria-expanded")).toBe("true");
+  fireEvent.focus(buttons[0]);
+  fireEvent.keyDown(buttons[0], { key: "Escape" });
+  fireEvent.mouseEnter(buttons[1]);
+  expect(buttons[1].getAttribute("aria-expanded")).toBe("true");
   expect(fetchRaw).toHaveBeenCalledTimes(2);
 });
 

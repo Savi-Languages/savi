@@ -51,6 +51,11 @@ export default function ReviewSentence({
 }) {
   const [tokens, setTokens] = useState<Token[]>([]);
   const [active, setActive] = useState<number | null>(null);
+  const explicit = useRef(false);
+  function choose(index: number | null) {
+    explicit.current = index !== null;
+    setActive(index);
+  }
   const [lookup, setLookup] = useState<Lookup | null>(null);
   const entries = lookup?.entries ?? null;
   const [error, setError] = useState("");
@@ -62,7 +67,7 @@ export default function ReviewSentence({
   useEffect(() => {
     let current = true;
     setTokens([]);
-    setActive(null);
+    choose(null);
     setTokenError(false);
     cache.current.clear();
     request("tokenize", { lang, text })
@@ -165,7 +170,7 @@ export default function ReviewSentence({
     <div
       className="review-sentence"
       onKeyDown={(event) => {
-        if (event.key === "Escape") setActive(null);
+        if (event.key === "Escape") choose(null);
       }}
     >
       <p
@@ -191,10 +196,23 @@ export default function ReviewSentence({
                     `focus-visible:outline-2 focus-visible:outline-accent ` +
                     `${active === index ? "bg-accent/15 text-accent" : ""}`
                   }
-                  onMouseEnter={() => setActive(index)}
-                  onFocus={() => setActive(index)}
+                  onMouseEnter={() => {
+                    // Scrolling can move a word under a stationary pointer.
+                    if (!explicit.current) setActive(index);
+                  }}
+                  onMouseMove={(event) => {
+                    if (
+                      explicit.current &&
+                      index !== active &&
+                      (event.movementX || event.movementY)
+                    ) {
+                      explicit.current = false;
+                      setActive(index);
+                    }
+                  }}
+                  onFocus={() => choose(index)}
                   onClick={() => {
-                    setActive(index);
+                    choose(index);
                     if (error) setLookupAttempt((n) => n + 1);
                   }}
                 >
@@ -236,7 +254,7 @@ export default function ReviewSentence({
               type="button"
               aria-label="Close word definition"
               className="text-sm text-muted"
-              onClick={() => setActive(null)}
+              onClick={() => choose(null)}
             >
               Close ×
             </button>

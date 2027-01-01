@@ -197,6 +197,8 @@ it.each([
     fireEvent.click(words[1]);
     expect(help().textContent).not.toContain("whole word");
     expect(within(help()).getByText("あす")).toBeTruthy();
+    // Scrolling up to Card details may place the first word under the cursor.
+    fireEvent.mouseEnter(words[0]);
     fireEvent.click(answer.getByRole("button", { name: "Card details" }));
     const dialog = await screen.findByRole("dialog");
     expect(dialog.textContent).not.toContain("First reading pitch");
