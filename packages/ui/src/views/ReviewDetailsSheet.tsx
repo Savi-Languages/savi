@@ -19,6 +19,7 @@ export default function ReviewDetailsSheet(
     props.word,
     props.context,
     props.surface,
+    props.offset,
   ]);
   return <Details key={key} {...props} />;
 }
@@ -32,6 +33,7 @@ function Details({
   lang,
   word,
   surface,
+  offset,
   reading,
   sentence,
   context,
@@ -47,6 +49,7 @@ function Details({
   lang: string;
   word: string;
   surface?: string;
+  offset?: number;
   reading?: string;
   sentence: string;
   context?: string;
@@ -58,7 +61,7 @@ function Details({
   // A reply can arrive after both dialogs close. Keep the thread on the card.
   const conversation = useQuestionThread();
   if (!open) return null;
-  const match = splitAroundSurface(sentence, surface || word);
+  const match = splitAroundSurface(sentence, surface || word, offset);
   const selected = match?.[1] || word;
   return (
     <ReadingDialog

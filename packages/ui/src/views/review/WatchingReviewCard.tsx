@@ -6,6 +6,7 @@ import { formatDuration } from "../../lib/format";
 import LoadingLabel from "../LoadingLabel";
 import { reviewSourceLink, hasReviewTiming } from "../../lib/spotifySource";
 import ReviewSentence from "../ReviewSentence";
+import { useReviewReading } from "./useReviewReading";
 import { savedTargets, fetchSavedTargets } from "../../lib/watchTargets";
 import ReviewTargetPicker from "../ReviewTargetPicker";
 import ReviewCardDetails from "../ReviewCardDetails";
@@ -68,6 +69,13 @@ export function WatchingReviewCard({
   addSelectedTargets,
 }: WatchingReviewCardProps) {
   const { revealed, translation, reveal } = answer;
+  const { selection, select } = useReviewReading(
+    item.lang,
+    revealed,
+    item.id,
+    item.focus,
+    item.lineText,
+  );
   const { audioState, audioMessage, speaking, play } = audio;
   const knownLabel = markingKnown ? (
     <LoadingLabel>Marking as known…</LoadingLabel>
@@ -209,6 +217,7 @@ export function WatchingReviewCard({
       {revealed && (
         <ReviewCardDetails
           item={item}
+          occurrence={selection}
           display={cardDisplay}
           onDisplayChange={(value) => {
             setCardDisplay(value);
@@ -234,6 +243,7 @@ export function WatchingReviewCard({
               key={item.id}
               text={item.lineText}
               lang={item.lang}
+              onOccurrence={select}
             />
             {item.meaning ? (
               <p className="mt-3 leading-relaxed text-muted">{item.meaning}</p>

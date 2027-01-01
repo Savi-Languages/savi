@@ -14,6 +14,7 @@ export default function EpisodeCardDetails({
   onDisplayChange,
   studyContext,
   reading,
+  offset,
   inline,
   pitch,
   children,
@@ -23,6 +24,7 @@ export default function EpisodeCardDetails({
   onDisplayChange?: (value: CardDisplay) => void;
   studyContext: string;
   reading?: string;
+  offset?: number;
   inline: ReactNode;
   pitch?: ReactNode;
   children?: ReactNode;
@@ -51,6 +53,7 @@ export default function EpisodeCardDetails({
         lang={item.lang}
         word={item.focus}
         reading={reading}
+        offset={offset}
         source={item.episodeTitle || item.show || ""}
         sentence={item.lineText}
         context={Array.from(studyContext || item.context?.join("\n") || "")
@@ -79,6 +82,7 @@ export default function EpisodeCardDetails({
               line={item.lineText}
               lang={item.lang}
               focus={item.focus}
+              offset={offset}
             />
           )}
           {children}

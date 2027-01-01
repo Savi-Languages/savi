@@ -5,6 +5,7 @@ export function EncounterLine({
   playable,
   line,
   surface,
+  offset,
   onPlay,
   loading,
   failed,
@@ -13,11 +14,12 @@ export function EncounterLine({
   lang: string;
   line: string;
   surface: string;
+  offset?: number;
   onPlay(): void;
   loading?: boolean;
   failed: boolean;
 }) {
-  const split = splitAroundSurface(line, surface);
+  const split = splitAroundSurface(line, surface, offset);
   return (
     <p className="review-context-line">
       <span lang={lang}>

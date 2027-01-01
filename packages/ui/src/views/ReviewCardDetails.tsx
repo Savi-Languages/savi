@@ -15,7 +15,8 @@ import {
   type WordExamples,
 } from "../lib/wordExamples";
 import ReviewLoadingIndicator from "./ReviewLoadingIndicator";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useCardSections } from "./review/useCardSections";
 import {
   cardSections,
   loadReviewCard,
@@ -40,7 +41,7 @@ export default function ReviewCardDetails({
   onStudyNotes,
   studyCache,
   studyContext = "",
-  occurrence,
+  occurrence: selection,
 }: {
   item: WatchReviewItem;
   display: CardDisplay;
@@ -51,8 +52,9 @@ export default function ReviewCardDetails({
   onStudyNotes?: (text: string) => void;
   studyCache?: ReadingStudyCache;
   studyContext?: string;
-  occurrence?: WordOccurrence;
+  occurrence?: WordOccurrence | null;
 }) {
+  const occurrence = kanjiFirst ? (selection ?? undefined) : undefined;
   const [screenshot, setScreenshot] = useState<string | null>(null);
   useEffect(() => {
     let alive = true;
@@ -194,35 +196,16 @@ export default function ReviewCardDetails({
       }
     }
   }
-  const sections = useMemo(() => {
-    const parsed = card ? splitCardSections(card.html) : {};
-    // The word dialog already translates the source line with its transcript.
-    if (onStudyNotes)
-      for (const el of parsed.context ?? [])
-        el.querySelector(".ctx-translation")?.remove();
-    return parsed;
-  }, [card?.html, onStudyNotes]);
-  const unmatched = !!(
-    occurrence &&
-    card &&
-    !matchesCardReading(item, occurrence, sections.reading)
+  const { sections, reading, unmatched } = useCardSections(
+    card?.html,
+    item.focus,
+    item.lineText,
+    selection,
+    onStudyNotes,
+    wordExamples,
+    chatFallback,
   );
-  useEffect(() => {
-    if (!onStudyNotes) return;
-    if (unmatched) {
-      onStudyNotes("");
-      return;
-    }
-    const notes = [...(sections.context ?? []), ...(sections.examples ?? [])];
-    onStudyNotes(
-      wordExamples
-        ? JSON.stringify(wordExamples)
-        : chatFallback
-          ? ""
-          : notes.map((el) => el.textContent).join(" "),
-    );
-  }, [sections, wordExamples, onStudyNotes, chatFallback, unmatched]);
-  if (unmatched)
+  if (kanjiFirst && unmatched)
     return (
       <p className="reading-small">
         Extra details do not match a confirmed reading here.
@@ -286,7 +269,6 @@ export default function ReviewCardDetails({
         {display.kanji && <OfflineKanjiDetails term={item.focus} />}
       </div>
     );
-  const reading = sections.reading?.[0]?.textContent?.trim();
   const episode = (
     inline: ReactNode,
     details?: ReactNode,
@@ -306,6 +288,7 @@ export default function ReviewCardDetails({
       studyContext={studyContext}
       inline={inline}
       reading={reading}
+      offset={selection?.offset}
       pitch={pitch}
     >
       {details}

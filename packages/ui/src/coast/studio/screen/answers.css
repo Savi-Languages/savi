@@ -53,6 +53,50 @@
   margin: 30px auto 0px;
   max-width: 430px;
 }
+.answered .review-sentence {
+  margin: 0 0 16px;
+  overflow-wrap: anywhere;
+}
+.answered .review-sentence > p {
+  white-space: pre-wrap;
+  font: 500 21px/1.85 var(--serif);
+}
+.answered .review-word {
+  display: inline;
+  max-width: 100%;
+  border-radius: 5px;
+  text-decoration: underline dotted var(--coast-studio-muted);
+  text-underline-offset: 5px;
+}
+.answered .review-word:is(:hover, [aria-expanded="true"]) {
+  color: var(--coast-studio-sea);
+  background: var(--coast-studio-wash);
+}
+.answered .review-sentence aside {
+  padding: 12px 16px;
+  margin-top: 10px;
+  background: var(--coast-studio-wash);
+  border-radius: 14px;
+  font-size: 15px;
+  line-height: 1.55;
+}
+.answered .review-sentence aside > div:first-child {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.answered .review-sentence aside strong {
+  margin-inline-end: 8px;
+  font-size: 20px;
+}
+.answered .review-sentence aside button {
+  color: var(--coast-studio-sea);
+  min-height: 40px;
+}
+.answered .review-sentence aside > p {
+  margin-top: 8px;
+}
 .sessionStage .rateFoot {
   max-width: 526px;
   padding-block: 12px clamp(18px, 3cqh, 35px);

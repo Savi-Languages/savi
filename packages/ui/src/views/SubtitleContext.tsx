@@ -9,13 +9,14 @@ type Props = {
   line: string;
   lang: string;
   focus: string;
+  offset?: number;
 };
 export default function SubtitleContext(props: Props) {
   const owner = useStudyAccountRevision();
   const key = JSON.stringify([owner, props.lang, props.line]);
   return <ContextLine key={key} {...props} />;
 }
-function ContextLine({ line, lang, focus }: Props) {
+function ContextLine({ line, lang, focus, offset }: Props) {
   const [guard] = useState(() => guardAccount(api));
   const [english, setEnglish] = useState("");
   const [busy, wait] = useState(false);
@@ -41,7 +42,10 @@ function ContextLine({ line, lang, focus }: Props) {
       wait(false);
     }
   }
-  const index = focus ? line.indexOf(focus) : -1;
+  const index =
+    focus && (offset === undefined || line.startsWith(focus, offset))
+      ? (offset ?? line.indexOf(focus))
+      : -1;
   return (
     <div className="decision-context decisions">
       <button aria-label="Play sentence" onClick={() => speak(line, lang)}>

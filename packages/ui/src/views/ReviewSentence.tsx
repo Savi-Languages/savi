@@ -1,4 +1,8 @@
-import { readingNote, uniqueReading } from "../lib/readerPronunciation";
+import {
+  readingNote,
+  uniqueReading,
+  type WordOccurrence,
+} from "../lib/readerPronunciation";
 import { hiraganaReading } from "../lib/readingFurigana";
 import DictionaryMeanings from "./DictionaryMeanings";
 import KanjiBreakdown from "./KanjiBreakdown";
@@ -39,9 +43,11 @@ async function request(path: string, body?: unknown) {
 export default function ReviewSentence({
   text,
   lang,
+  onOccurrence,
 }: {
   text: string;
   lang: string;
+  onOccurrence?: (word?: WordOccurrence) => void;
 }) {
   const [tokens, setTokens] = useState<Token[]>([]);
   const [active, setActive] = useState<number | null>(null);
@@ -86,16 +92,24 @@ export default function ReviewSentence({
   }, [text, lang, attempt]);
   const token = active === null ? undefined : tokens[active];
   const term = token?.lemma || token?.text;
-  const note =
-    token && matchesLanguage(lang, "ja")
-      ? readingNote(
-          token.text,
-          token.reading ||
-            (lookup?.term === token.text && term === token.text
-              ? uniqueReading(token.text, lookup.entries)
-              : undefined),
-        )
-      : undefined;
+  const japanese = matchesLanguage(lang, "ja");
+  const reading =
+    japanese && token
+      ? token.reading?.trim()
+        ? hiraganaReading(token.reading.trim())
+        : lookup?.term === token.text && term === token.text
+          ? uniqueReading(token.text, lookup.entries)
+          : undefined
+      : (token?.reading ?? undefined);
+  const note = token && japanese ? readingNote(token.text, reading) : undefined;
+  useEffect(() => {
+    if (!onOccurrence) return;
+    if (active === null || !token) return onOccurrence();
+    const offset = tokens
+      .slice(0, active)
+      .reduce((n, t) => n + t.text.length, 0);
+    onOccurrence({ text: token.text, reading, offset });
+  }, [active, onOccurrence, reading, token, tokens]);
   useEffect(() => {
     let current = true;
     setError("");
@@ -149,6 +163,7 @@ export default function ReviewSentence({
   }, [term, lang, active, lookupAttempt]);
   return (
     <div
+      className="review-sentence"
       onKeyDown={(event) => {
         if (event.key === "Escape") setActive(null);
       }}
@@ -211,11 +226,9 @@ export default function ReviewSentence({
           <div className="flex items-start justify-between gap-3">
             <div>
               <strong lang={lang}>{token.text}</strong>
-              {token.reading && (
+              {reading && (
                 <span lang={lang} className="ml-2 text-accent">
-                  {lang.startsWith("ja")
-                    ? hiraganaReading(token.reading)
-                    : token.reading}
+                  {reading}
                 </span>
               )}
             </div>
@@ -246,7 +259,12 @@ export default function ReviewSentence({
                 No dictionary entry found for this word.
               </p>
             ) : (
-              <DictionaryMeanings key={term} data={{ lang, entries }} compact />
+              <DictionaryMeanings
+                key={term}
+                data={{ lang, entries }}
+                reading={reading}
+                compact
+              />
             )}
           </div>
           <p className="mt-2 text-xs text-muted">

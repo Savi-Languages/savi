@@ -7,6 +7,8 @@ import { frontAudioEnabled, type CardDisplay } from "../../lib/reviewCard";
 import { visibleGrades } from "../../lib/gradeDisplay";
 import CardPreferences from "../CardPreferences";
 import ReviewCardDetails from "../ReviewCardDetails";
+import ReviewSentence from "../ReviewSentence";
+import { useReviewReading } from "./useReviewReading";
 import ReviewLineMeaning from "../ReviewLineMeaning";
 import { useState } from "react";
 import { reviewForecast } from "../../lib/reviewForecast";
@@ -127,6 +129,13 @@ export function CardStage({
     presented.line,
     display,
   );
+  const { selection, select } = useReviewReading(
+    lang,
+    session.flipped,
+    String(session.pos),
+    card?.lemma ?? "",
+    presented.line?.text ?? "",
+  );
   if (!card) return null;
   const comprehension = card.direction === "comprehension";
   const canPlay = session.flipped || frontAudioEnabled();
@@ -145,6 +154,7 @@ export function CardStage({
         lang={lang}
         line={line.text}
         surface={shown?.surface ?? ""}
+        offset={selection?.offset}
         playable={canPlay && (recordedAudio || canSpeak)}
         onPlay={() => onPlayLine(line, shown?.surface)}
         loading={loadingLine === line.text}
@@ -156,6 +166,7 @@ export function CardStage({
   const multi = currentSenses(session).length > 1;
   const grades = visibleGrades();
   const rich = detail.term === card.lemma ? detail : null;
+  const reading = selection === undefined ? rich?.reading : selection?.reading;
   const definition =
     display.meaning &&
     rich?.definition &&
@@ -184,7 +195,7 @@ export function CardStage({
                 "Card " + (session.pos + 1) + " of " + session.queue.length,
               progress: (100 * session.pos) / session.queue.length,
               term: card.lemma,
-              reading: display.reading ? (rich?.reading ?? "") : "",
+              reading: display.reading ? (reading ?? "") : "",
               meaning: card.senses[focus]?.gloss ?? "",
               sense: multi
                 ? "Rate meaning " +
@@ -280,6 +291,19 @@ export function CardStage({
           }
           extra={
             <>
+              {session.flipped && select && line?.text.trim() && (
+                <ReviewSentence
+                  key={JSON.stringify([
+                    session.pos,
+                    line.episode.id,
+                    line.startMs,
+                    line.text,
+                  ])}
+                  text={line.text}
+                  lang={lang}
+                  onOccurrence={select}
+                />
+              )}
               {estimates &&
                 card.senses.map((sense, index) => (
                   <p key={sense.senseKey} className="hint">
@@ -366,7 +390,8 @@ export function CardStage({
           context={Array.from(line?.context?.join("\n") ?? "")
             .slice(0, 6000)
             .join("")}
-          reading={rich?.reading}
+          reading={reading}
+          offset={selection?.offset}
           source={line?.episode.title ?? ""}
           sentence={line?.text ?? ""}
           meaning={
@@ -429,6 +454,7 @@ export function CardStage({
             {item && (
               <ReviewCardDetails
                 insideSheet
+                occurrence={selection}
                 display={{ ...display, screenshot: false }}
                 item={item}
               />

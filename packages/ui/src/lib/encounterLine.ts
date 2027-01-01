@@ -211,9 +211,16 @@ export async function resolveEncounterLine(
 export function splitAroundSurface(
   line: string,
   surface: string,
+  offset?: number,
 ): [string, string, string] | null {
   if (!surface) return null;
-  const at = line.toLocaleLowerCase().indexOf(surface.toLocaleLowerCase());
+  const at =
+    offset ?? line.toLocaleLowerCase().indexOf(surface.toLocaleLowerCase());
+  if (
+    offset !== undefined &&
+    (!Number.isInteger(offset) || !line.startsWith(surface, offset))
+  )
+    return null;
   if (at < 0) return null;
   return [
     line.slice(0, at),
