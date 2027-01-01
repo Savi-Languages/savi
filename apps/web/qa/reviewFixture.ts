@@ -1,4 +1,5 @@
 import { configureSpeechHost } from "@ui/lib/speech";
+import { readingLine } from "./reviewReadings";
 import { ReadingRepository } from "@ui/lib/readingRepository";
 import { historyCache } from "@ui/lib/wordHistory";
 import { queue, api, daemonApi } from "@ui/lib/instances";
@@ -10,7 +11,10 @@ export async function createReviewQaFixture() {
     new URLSearchParams(location.search).get("surface") === "spotify";
   const continuousQa =
     new URLSearchParams(location.search).get("surface") === "continuous-audio";
-  const line = "弁護士の信用と秩序を\n著しく低下させたんだぞ";
+  const readingsQa = new URLSearchParams(location.search).has("readingChanges");
+  const line = readingsQa
+    ? readingLine
+    : "弁護士の信用と秩序を\n著しく低下させたんだぞ";
   const playerSentence = "弁護士の信用と秩序を著しく低下させたんだぞ。";
   const playerTranslation =
     "You significantly undermined the trust and order of the legal profession.";
@@ -23,10 +27,11 @@ export async function createReviewQaFixture() {
     lineStartMs: 852000,
     lineEndMs: 857000,
     lineText: line,
-    focus: "著しい",
-    meaning:
-      "Marked, striking, considerable; here, significantly undermining trust " +
-      "and order.",
+    focus: readingsQa ? "明日" : "著しい",
+    meaning: readingsQa
+      ? "tomorrow"
+      : "Marked, striking, considerable; here, significantly " +
+        "undermining trust and order.",
     reason: "A useful expression in the dialogue you paused over.",
     kind: "hover",
     createdAtMs: 1,
@@ -173,11 +178,13 @@ export async function createReviewQaFixture() {
       endMs: 1200,
       sourceStartMs: 0,
       text:
-        coastMirror && first
-          ? "そこから見える海は、まるで銀色の鏡のようだった。"
-          : meanings && first
-            ? "出かける前に、祖母に電話をかけた。"
-            : episode.title + " example.",
+        readingsQa && first
+          ? readingLine
+          : coastMirror && first
+            ? "そこから見える海は、まるで銀色の鏡のようだった。"
+            : meanings && first
+              ? "出かける前に、祖母に電話をかけた。"
+              : episode.title + " example.",
     };
   }
   if (largeShelf) {
@@ -405,6 +412,7 @@ long English text wrapping inside a narrow review card.</p></div></div>`;
     new URLSearchParams(location.search).get("preparing"),
   );
   return {
+    readingsQa,
     replayGrade,
     singleCard,
     largeShelf,

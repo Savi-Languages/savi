@@ -1,5 +1,6 @@
 import type { WatchReviewItem } from "../../../packages/ui/src/lib/watchReview";
 import type { ReviewQaFixture } from "./reviewFixture";
+import { readingEntry, readingTokens } from "./reviewReadings";
 import type { ReviewQaRequest } from "./reviewRequests";
 export function serveReviewStudy(
   fixture: ReviewQaFixture,
@@ -18,6 +19,21 @@ export function serveReviewStudy(
     spotifyQa,
   } = fixture;
   const { path, body, init } = request;
+  if (fixture.readingsQa) {
+    if (path === "/v2/tokenize" && body.text === fixture.line)
+      return respond({ tokens: readingTokens });
+    if (path.startsWith("/v2/dict/ja/"))
+      return respond(readingEntry(decodeURIComponent(path.split("/").pop()!)));
+    if (path === "/v2/review/card" && body.term === "明日")
+      return respond({
+        html:
+          '<div class="reading">あした</div>' +
+          '<div class="pitch">First occurrence pitch</div>',
+        media: {},
+        source: "savi",
+        enriched: true,
+      });
+  }
   if (path.endsWith("/screenshot")) return respond({ dataUrl: shot });
   if (path === "/v2/review/card")
     return (async () => {

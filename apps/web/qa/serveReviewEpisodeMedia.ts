@@ -5,6 +5,7 @@ export function serveReviewEpisodeMedia(
   request: ReviewQaRequest,
 ): Response | Promise<Response> | undefined {
   const {
+    readingsQa,
     flashcardLibrary,
     fixtureCardCount,
     respond,
@@ -51,23 +52,26 @@ export function serveReviewEpisodeMedia(
         throughputPerDay: 2,
         generatedAt: 1,
         cards: episodes.map((e, i) => ({
-          lemma:
-            coastMirror && i === 0
+          lemma: readingsQa
+            ? "明日"
+            : coastMirror && i === 0
               ? "鏡"
               : meanings && i === 0
                 ? "かける"
                 : "単語" + (i + 1),
           direction: url.searchParams.get("mode") ?? "comprehension",
           urgency: 1,
-          senses: (coastMirror && i === 0
-            ? ["mirror"]
-            : meanings && i === 0
-              ? [
-                  "to make a phone call",
-                  "to hang or suspend something",
-                  "to spend time, money, or effort on something",
-                ]
-              : ["word"]
+          senses: (readingsQa
+            ? ["tomorrow"]
+            : coastMirror && i === 0
+              ? ["mirror"]
+              : meanings && i === 0
+                ? [
+                    "to make a phone call",
+                    "to hang or suspend something",
+                    "to spend time, money, or effort on something",
+                  ]
+                : ["word"]
           ).map((gloss) => ({
             senseKey: gloss,
             gloss,
@@ -78,8 +82,9 @@ export function serveReviewEpisodeMedia(
           contexts: [
             {
               source: "episode:" + e.id + ":line:0",
-              surface:
-                coastMirror && i === 0
+              surface: readingsQa
+                ? "明日"
+                : coastMirror && i === 0
                   ? "鏡"
                   : meanings && i === 0
                     ? "かけた"
