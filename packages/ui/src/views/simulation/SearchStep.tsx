@@ -1,3 +1,5 @@
+import { useRef } from "react";
+import type { ReadingSummary } from "../../lib/reading";
 import ChoiceGroup from "../../coast/ChoiceGroup";
 import { Glyph } from "../../coast/studio/Glyph";
 import LoadingLabel from "../LoadingLabel";
@@ -13,7 +15,35 @@ import FaultNotice from "../FaultNotice";
 export const ACCEPT_SUBTITLES =
   ".srt,.vtt,.xml,.ttml,.dfxp,text/plain,text/xml,application/xml";
 
-export function SearchStep({
+export type CatalogChoices = {
+  hidden: ReadonlySet<string>;
+  temporary: boolean;
+  hide(id: string): void;
+  restore(matches: ReadonlySet<string>): void;
+};
+
+type SearchProps = TitleSearch & {
+  catalog?: CatalogChoices;
+  suggestions: readonly ShowSimulationSummary[];
+  onPick(hit: ShowSearchResult): void;
+};
+
+export function SearchStep(props: SearchProps) {
+  return props.catalog ? (
+    <TitleMatches {...props} />
+  ) : (
+    <ShelfSearch {...props} />
+  );
+}
+
+function ShelfSearch(props: SearchProps) {
+  const { books } = useReadingSummaries();
+  return <TitleMatches {...props} books={books} />;
+}
+
+function TitleMatches({
+  books,
+  catalog,
   suggestions,
   changeType,
   mediaType,
@@ -24,12 +54,9 @@ export function SearchStep({
   error,
   onSearch,
   onPick,
-}: TitleSearch & {
-  suggestions: readonly ShowSimulationSummary[];
-  onPick(hit: ShowSearchResult): void;
-}) {
+}: SearchProps & { books?: ReadingSummary[] }) {
   const isTv = mediaType === "tv";
-  const { books } = useReadingSummaries();
+  const search = useRef<HTMLInputElement>(null);
   const lang = useAppLang();
   const relevant = suggestions.filter((s) => s.mediaType === mediaType);
   const items: ShowSearchResult[] =
@@ -49,8 +76,10 @@ export function SearchStep({
             year: null,
           })));
 
+  const id = (hit: ShowSearchResult) => mediaType + ":" + hit.tmdbId;
+  const visible = items.filter((hit) => !catalog?.hidden.has(id(hit)));
   const library = new Set<string>();
-  if (isTv && !query.trim() && !results && items.length < 4) {
+  if (!catalog && isTv && !query.trim() && !results && items.length < 4) {
     for (const book of latestEpisodeReadings(books ?? [])) {
       const title = book.source?.showTitle?.trim();
       if (
@@ -85,6 +114,7 @@ export function SearchStep({
       >
         <Icon name="search" />
         <input
+          ref={search}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           aria-label={isTv ? "Show name" : "Film name"}
@@ -111,6 +141,12 @@ export function SearchStep({
           )}
         </button>
       </form>
+      {catalog && (
+        <p className="catalog-note">
+          Matches come from a title search. Language, pace and transcript
+          availability are unknown until you check a forecast.
+        </p>
+      )}
 
       {state === "unavailable" && (
         <p className="text-sm text-muted">
@@ -118,16 +154,44 @@ export function SearchStep({
         </p>
       )}
       {state === "error" && error !== null && <FaultNotice fault={error} />}
+      {catalog && (state === "error" || state === "unavailable") && (
+        <button className="catalog-action" onClick={() => onSearch()}>
+          Retry search
+        </button>
+      )}
+      {items.length > 0 && !visible.length && (
+        <p role="status">All matching titles are hidden.</p>
+      )}
+      {catalog && visible.length < items.length && (
+        <button
+          className="catalog-action"
+          onClick={() => {
+            catalog.restore(new Set(items.map(id)));
+            search.current?.focus();
+          }}
+        >
+          Show hidden matches
+        </button>
+      )}
+      {catalog?.temporary && (
+        <p role="status">Changes to hidden matches are temporary.</p>
+      )}
       {results !== null && results.length === 0 && state === "idle" && (
         <p className="text-sm text-muted">Nothing matched.</p>
       )}
 
-      {(items.length > 0 || library.size > 0) && (
+      {(visible.length > 0 || library.size > 0) && (
         <>
-          <h3>{results ? "Search results" : "Try a title"}</h3>
+          <h3>
+            {catalog
+              ? "Catalog matches"
+              : results
+                ? "Search results"
+                : "Try a title"}
+          </h3>
           <ul>
-            {items.map((hit, index) => (
-              <li key={hit.tmdbId}>
+            {visible.map((hit, index) => (
+              <li key={id(hit)} className={catalog && "catalog-result"}>
                 <button
                   type="button"
                   className="coast-sheet-row"
@@ -152,6 +216,21 @@ export function SearchStep({
                     <em>Added</em>
                   )}
                 </button>
+                {catalog && (
+                  <button
+                    type="button"
+                    className="catalog-action"
+                    aria-label={
+                      "Hide " + hit.title + (hit.year ? " " + hit.year : "")
+                    }
+                    onClick={() => {
+                      catalog.hide(id(hit));
+                      search.current?.focus();
+                    }}
+                  >
+                    Hide
+                  </button>
+                )}
               </li>
             ))}
             {Array.from(library, (title, index) => (

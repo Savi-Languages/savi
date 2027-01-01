@@ -23,13 +23,14 @@ import {
   type MediaSetup,
   FALLBACK_RUNTIME_MIN,
 } from "./simulation/session";
-import { SearchStep } from "./simulation/SearchStep";
+import { SearchStep, type CatalogChoices } from "./simulation/SearchStep";
 import { SetupStep } from "./simulation/SetupStep";
 import { RunningStep } from "./simulation/RunningStep";
 import "../coast/viewing.css";
 import "./simulationSetup.css";
 
 interface Props {
+  catalog?: CatalogChoices;
   suggestions?: readonly ShowSimulationSummary[];
   /** "tv" renders the season picker and simulates one season; "movie" skips
    *  straight to setup with a single synthetic episode and never sends
@@ -43,6 +44,7 @@ interface Props {
 }
 
 export default function AddSimulationFlow({
+  catalog,
   mediaType: initialType,
   suggestions = [],
   prefill,
@@ -371,6 +373,7 @@ export default function AddSimulationFlow({
         {phase === "search" && (
           <SearchStep
             suggestions={suggestions}
+            catalog={catalog}
             {...search}
             onPick={(hit) => {
               setPicked({ tmdbId: hit.tmdbId, title: hit.title });
@@ -405,7 +408,14 @@ export default function AddSimulationFlow({
             watchGlossed={watchGlossed}
             setWatchGlossed={setWatchGlossed}
             hasKeys={hasKeys}
-            onBack={prefill === null ? () => setPhase("search") : null}
+            onBack={
+              prefill === null
+                ? () => {
+                    setPicked(null);
+                    setPhase("search");
+                  }
+                : null
+            }
             onRun={startRun}
           />
         )}

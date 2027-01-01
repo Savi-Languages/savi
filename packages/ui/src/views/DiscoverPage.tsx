@@ -2,6 +2,7 @@ import { readingAccountScope } from "../lib/readingRepository";
 import { bookArt } from "./bookArt";
 import ReadingDialog from "./ReadingDialog";
 import PickComparison from "./PickComparison";
+import CatalogPicks from "./CatalogPicks";
 import Icon from "./Icon";
 import Recommendations, { preferences, useScores } from "./Recommendations";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -84,7 +85,14 @@ function Discover({ picks, tab }: DiscoverProps) {
         }
       />
       {picks ? (
-        <Picks revision={revision} format={format} choose={choose} />
+        <>
+          <CatalogPicks format={format} />
+          {preferences(lang).includeSaved ? (
+            <Picks revision={revision} format={format} choose={choose} />
+          ) : (
+            <p>Saved titles are off. Change this in Recommendations.</p>
+          )}
+        </>
       ) : (
         <MediaPage tab={tab ?? "shows"} />
       )}
@@ -189,7 +197,8 @@ function Picks({
         (!speed || (scores.get(b.id)?.pace ?? Infinity) <= Number(speed)) &&
         (!minimum || (scores.get(b.id)?.familiar ?? -1) >= Number(minimum)) &&
         (format === "all" ||
-          Boolean(b.source?.showTitle) === (format === "shows")),
+          (format !== "movies" &&
+            Boolean(b.source?.showTitle) === (format === "shows"))),
     )
     .sort(
       (a, b) =>
@@ -229,7 +238,7 @@ function Picks({
   return (
     <>
       <header>
-        <h2>Your picks</h2>
+        <h2>From your library</h2>
         <select
           aria-label="Format"
           value={format}
@@ -237,6 +246,7 @@ function Picks({
         >
           <option value="all">All formats</option>
           <option value="shows">Shows</option>
+          <option value="movies">Movies</option>
           <option value="books">Books</option>
         </select>
       </header>
@@ -348,6 +358,8 @@ function Picks({
             </footer>
           </div>
         </article>
+      ) : format === "movies" ? (
+        <p>Search the catalog for movies. Saved texts have no movie tag.</p>
       ) : pending ? (
         <p role="status">Checking your picks…</p>
       ) : (

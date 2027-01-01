@@ -16,9 +16,10 @@ const defaults = {
   difficulty: "Balanced",
   pace: "Any speed",
   practice: true,
+  includeSaved: true,
 };
 const fields = [
-  ["format", "Default format", ["all", "shows", "books"], ""],
+  ["format", "Default format", ["all", "shows", "movies", "books"], ""],
   [
     "difficulty",
     "Difficulty",
@@ -36,6 +37,8 @@ export function preferences(lang: string) {
     for (const [name, , options] of fields)
       if (options.some((v) => v === value[name])) prefs[name] = value[name];
     if (typeof value.practice === "boolean") prefs.practice = value.practice;
+    if (typeof value.includeSaved === "boolean")
+      prefs.includeSaved = value.includeSaved;
   } catch {
     // Unreadable or missing device preferences leave the defaults in place.
   }
@@ -80,6 +83,18 @@ export default function Recommendations({ done }: { done?: () => void }) {
           </select>
         </label>
       ))}
+      <label>
+        <span>
+          Include saved titles
+          <small>Show your library alongside catalog search.</small>
+        </span>
+        <input
+          type="checkbox"
+          role="switch"
+          checked={value.includeSaved}
+          onChange={(e) => change({ includeSaved: e.target.checked })}
+        />
+      </label>
       <label>
         <span>
           Practice saved words

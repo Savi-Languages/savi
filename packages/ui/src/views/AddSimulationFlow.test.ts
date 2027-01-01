@@ -127,6 +127,26 @@ function renderFlow({ mediaType }: { mediaType: "tv" | "movie" }) {
   };
 }
 
+it("forgets the picked film before switching to shows", async () => {
+  const film = { tmdbId: 7, title: "The lake", year: 2026, posterUrl: null };
+  vi.spyOn(api, "mediaSearch").mockResolvedValue({ results: [film] });
+  vi.spyOn(api, "movieDetail").mockResolvedValue({
+    ...film,
+    rating: null,
+    genres: [],
+    runtimeMinutes: 90,
+  });
+  const season = vi.spyOn(api, "mediaSeason").mockRejectedValue(Error("none"));
+  const flow = renderFlow({ mediaType: "movie" });
+  await flow.search("lake");
+  await flow.pick(film);
+  expect(api.movieDetail).toHaveBeenCalledWith(7);
+  fireEvent.click(await screen.findByRole("button", { name: "Back" }));
+  fireEvent.click(screen.getByRole("button", { name: "Shows" }));
+  expect(flow.placeholder()).toBe("Search shows");
+  expect(season).not.toHaveBeenCalled();
+});
+
 describe("AddSimulationFlow — SV-48 movie path", () => {
   it("keeps late matches out of a newer search", async () => {
     const hit = { tmdbId: 1, title: "New series", year: 2026, posterUrl: null };
