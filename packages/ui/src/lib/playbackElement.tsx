@@ -104,6 +104,8 @@ export function playbackResumeCheckpoint(
 export type AudioOptions = {
   startMs?: number;
   endMs?: number;
+  /** Beginning of an offline mix cue, even when resuming mid-cue. */
+  mixStartMs?: number;
   keepAlive?: boolean;
   resumeOwner?: string;
   resumeEpisodeId?: string;

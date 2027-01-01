@@ -334,6 +334,7 @@ it("loads the native clip before requiring a play gesture", async () => {
   expect(first.load).toHaveBeenCalledOnce();
   expect(factory).toHaveBeenCalledWith(file.url, {
     startMs: 1650,
+    mixStartMs: 1000,
     endMs: 4000,
   });
   expect(first.play).not.toHaveBeenCalled();
@@ -345,6 +346,7 @@ it("loads the native clip before requiring a play gesture", async () => {
   await waitFor(() => expect(second.play).toHaveBeenCalledOnce());
   expect(factory).toHaveBeenLastCalledWith(file.url, {
     startMs: 5000,
+    mixStartMs: 5000,
     endMs: 8000,
   });
   expect(second.currentTime).toBe(5);

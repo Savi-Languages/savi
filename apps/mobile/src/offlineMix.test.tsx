@@ -44,6 +44,7 @@ it("loads, resumes and advances a mix through the native adapter", async () => {
   configurePlaybackElement(nativeAudio);
   const button = (name: string) =>
     [...host.querySelectorAll("button")].find((b) => b.textContent === name);
+  let mixSeek = 0;
   const state = async (
     id: string,
     position: number,
@@ -58,6 +59,7 @@ it("loads, resumes and advances a mix through the native adapter", async () => {
         ended,
         duration: 12,
         ready: true,
+        mixSeek,
       });
     });
   };
@@ -84,9 +86,28 @@ it("loads, resumes and advances a mix through the native adapter", async () => {
     await state(first.id, 2.1);
     expect(button("Play mix")).toBeTruthy();
     expect(JSON.parse(localStorage.getItem(key)!).position.offset).toBe(1100);
+    // A paused scrub from the phone has no local slider event.
+    mixSeek++;
+    await state(first.id, 1.25);
+    expect(JSON.parse(localStorage.getItem(key)!).position.offset).toBe(250);
+    expect(button("Play mix")).toBeTruthy();
+    // A queued pre-seek snapshot cannot move the cursor backwards.
+    mixSeek--;
+    await state(first.id, 2.1, true);
+    expect(JSON.parse(localStorage.getItem(key)!).position.offset).toBe(250);
+    expect(button("Play mix")).toBeTruthy();
+    mixSeek++;
+    mixSeek++;
+    await state(first.id, 2.1);
     elapsed += 8000;
     await state(first.id, 2.2, true);
     expect(button("Pause mix")).toBeTruthy();
+    // Time spent seeking while hidden cannot count as listening.
+    elapsed += 4000;
+    mixSeek++;
+    await state(first.id, 2.8, true);
+    mixSeek++;
+    await state(first.id, 2.2, true);
     elapsed += 400;
     await state(first.id, 2.6, true);
     expect(JSON.parse(localStorage.getItem(key)!).position.offset).toBe(1600);
@@ -96,9 +117,13 @@ it("loads, resumes and advances a mix through the native adapter", async () => {
     await vi.waitFor(() => expect(mock.load).toHaveBeenCalledTimes(2));
     const second = mock.load.mock.calls[1][0];
     expect(second).toMatchObject({ startMs: 5500, endMs: 9000 });
+    expect(first.mixStartMs).toBe(1000);
+    expect(second.mixStartMs).toBe(5500);
     expect(second.id).not.toBe(first.id);
+    mixSeek = 0;
     await state(first.id, 3, false, true);
     expect(mock.play).toHaveBeenCalledTimes(1);
+    mixSeek = 1;
     await state(second.id, 5.5);
     expect(mock.play).toHaveBeenLastCalledWith({ id: second.id });
     elapsed += 500;
@@ -106,6 +131,10 @@ it("loads, resumes and advances a mix through the native adapter", async () => {
     await act(async () => button("Pause mix")!.click());
     expect(button("Play mix")).toBeTruthy();
     // A snapshot queued before the pause must not restart the mix.
+    // A pause from before the latest scrub is not its acknowledgement.
+    mixSeek = 0;
+    await state(second.id, 5.5);
+    mixSeek = 1;
     elapsed += 1000;
     await state(second.id, 6.5, true);
     expect(button("Play mix")).toBeTruthy();

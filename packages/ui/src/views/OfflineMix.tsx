@@ -328,7 +328,11 @@ export default function OfflineMix({
       const firstMs = clip.start + latest.current.position.offset;
       const url = source.current.file.url;
       const player = native
-        ? createPlaybackAudio(url, { startMs: firstMs, endMs: clip.end })
+        ? createPlaybackAudio(url, {
+            startMs: firstMs,
+            mixStartMs: clip.start,
+            endMs: clip.end,
+          })
         : (browserAudio.current ??= createPlaybackAudio(url));
       const reload = !native && player.src === url && !!player.error;
       if (!native && player.src !== url) player.src = url;
@@ -359,6 +363,12 @@ export default function OfflineMix({
           store({ mix, position: { index, offset: ms - clip.start } });
       };
       const tick = () => sample(false);
+      const nativeSeek = () => {
+        if (!permitted() || player.ended || checkingResume) return;
+        const offset = Math.round(player.currentTime * 1000) - clip.start;
+        if (offset >= 0 && offset < lengthMs(clip))
+          store({ mix, position: { index, offset } });
+      };
       const onEnded = () => {
         if (checkingResume || !playIntent.current) return;
         if (Math.round(player.currentTime * 1000) + 80 < clip.end)
@@ -433,6 +443,7 @@ export default function OfflineMix({
       window.addEventListener("focus", onFocus);
       player.addEventListener("ended", onEnded);
       if (native) player.addEventListener("play", onPlay);
+      if (native) player.addEventListener("seeked", nativeSeek);
       player.addEventListener("pause", onPause);
       player.addEventListener("error", handleError);
       detach = () => {
@@ -442,6 +453,7 @@ export default function OfflineMix({
         player.removeEventListener("timeupdate", tick);
         player.removeEventListener("ended", onEnded);
         if (native) player.removeEventListener("play", onPlay);
+        if (native) player.removeEventListener("seeked", nativeSeek);
         player.removeEventListener("pause", onPause);
         player.removeEventListener("error", handleError);
         player.removeEventListener("loadedmetadata", prepare);

@@ -98,6 +98,12 @@ public class PlaybackService extends PlaybackServiceTransport {
       ended = false;
       endMs = call.getDouble("endMs", -1d).longValue();
       long start = call.getDouble("startMs", 0d).longValue();
+      if (call.getData().has("mixStartMs")) {
+        mixStartMs = call.getDouble("mixStartMs", -1d).longValue();
+        if (mixStartMs < 0 || mixStartMs >= endMs)
+          throw new IllegalArgumentException("Invalid mix bounds");
+        start = PlaybackSeek.target(start, C.TIME_UNSET, mixStartMs, endMs);
+      }
       prepare(playbackUri(raw),start,false);
       restoredFromSystem=false;
       session.setActive(true);
@@ -201,7 +207,8 @@ public class PlaybackService extends PlaybackServiceTransport {
           pause();
           break;
         case "seek":
-          seek((long) (Math.max(0, call.getDouble("position", 0d)) * 1000));
+          double seconds = Math.max(0, call.getDouble("position", 0d));
+          seek((long) (seconds * 1000), false);
           break;
         case "rate":
           sampleListening();
@@ -241,6 +248,7 @@ public class PlaybackService extends PlaybackServiceTransport {
     if (player == null && PlaybackCheckpoint.validIdentity(owner, episodeId))
       position = pausedPosition();
     data.put("position", position / 1000d);
+    if (mixStartMs >= 0) data.put("mixSeek", mixSeek);
     data.put("duration", PlaybackDuration.milliseconds(engineDuration, catalogDurationMs) / 1000d);
     data.put("playing", player != null && ready && player.isPlaying());
     data.put("ended", ended);

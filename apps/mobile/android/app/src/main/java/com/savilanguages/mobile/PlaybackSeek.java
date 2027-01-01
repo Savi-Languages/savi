@@ -17,4 +17,12 @@ final class PlaybackSeek {
     if (duration != C.TIME_UNSET && duration > 0) target = Math.min(target, duration);
     return target;
   }
+
+  // A resumed mix has two starts. Its initial cursor can be anywhere
+  // inside the original cue. Rewinding may return to the first sample.
+  static long target(long position, long duration, long mixStart, long end) {
+    long target = target(position, duration);
+    if (mixStart < 0 || end <= mixStart) return target;
+    return Math.max(mixStart, Math.min(target, end - 1));
+  }
 }

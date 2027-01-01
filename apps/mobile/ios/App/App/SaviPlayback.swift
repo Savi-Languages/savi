@@ -2,6 +2,7 @@ import AVFoundation
 import Capacitor
 import Foundation
 import MediaPlayer
+import SaviCaptureKit
 
 @objc(SaviPlayback) public class SaviPlayback: CAPPlugin, CAPBridgedPlugin {
   public let identifier = "SaviPlayback"
@@ -16,6 +17,15 @@ import MediaPlayer
   private var tick: Any?
   private var observation: NSKeyValueObservation?
   private var ended = false
+  private var mixWindow: MixPlaybackWindow?
+  private var mixSeek = 0
+  private var pendingMixSeek: UUID?
+  private var canResumeMix: Bool {
+    guard let window = mixWindow else { return true }
+    guard ready, !ended, let position = player?.currentTime().seconds
+    else { return false }
+    return window.canResume(position)
+  }
   private var speed: Float = 1
   private var ready = false
   private var sleepWork: DispatchWorkItem?
@@ -52,10 +62,17 @@ import MediaPlayer
     }
     remote.togglePlayPauseCommand.addTarget { [weak self] _ in
       guard let self,self.ready else {return .commandFailed}
-      if (self.player?.rate ?? 0)>0 {self.player?.pause()} else {do {try SaviCapture.beforePlayback()} catch {return .commandFailed};self.player?.rate=self.speed}
+      if (self.player?.rate ?? 0) > 0 {
+        self.player?.pause()
+      } else {
+        guard self.canResumeMix else { return .commandFailed }
+        do { try SaviCapture.beforePlayback() } catch { return .commandFailed }
+        self.player?.rate = self.speed
+      }
       self.publish();return .success
     }
     MPRemoteCommandCenter.shared().playCommand.addTarget { [weak self] _ in
+      guard self?.canResumeMix == true else { return .commandFailed }
       do {try SaviCapture.beforePlayback()} catch {return .commandFailed}
       self?.player?.rate = self?.speed ?? 1
       self?.publish()
@@ -96,18 +113,27 @@ import MediaPlayer
         call.reject("Native playback is not available", "PLAYER_UNAVAILABLE")
         return
       }
+      // Foreground refresh must not pair a new cursor with the old counter.
+      // The seek completion publishes both, including any intervening pause.
+      guard pendingMixSeek == nil else {
+        call.reject("Waiting for the mix seek", "SEEK_PENDING")
+        return
+      }
       call.resolve(snapshot())
     }
   }
   private func snapshot() -> [String: Any] {
     let pos = player?.currentTime().seconds ?? 0
     let duration = player?.currentItem?.duration.seconds ?? 0
-    return [
+    var data: [String: Any] = [
       "id": id, "position": pos.isFinite ? pos : 0, "duration": duration.isFinite ? duration : 0,
       "playing": (player?.rate ?? 0) > 0, "ended": ended, "ready": ready,
     ]
+    if mixWindow != nil { data["mixSeek"] = mixSeek }
+    return data
   }
   private func publish(_ error: String? = nil) {
+    if pendingMixSeek != nil && error == nil { return }
     var data = snapshot()
     if let error = error { data["error"] = error }
     notifyListeners("state", data: data)
@@ -120,6 +146,9 @@ import MediaPlayer
     ]
   }
   private func clear() {
+    pendingMixSeek = nil
+    mixWindow = nil
+    mixSeek = 0
     sleepWork?.cancel()
     sleepWork = nil
     if let tick = tick { player?.removeTimeObserver(tick) }
@@ -163,13 +192,25 @@ import MediaPlayer
       title="Soak";artist="Soak";lineStarts=[]
       ended = false
       let item = AVPlayerItem(url: url)
+      if let first = call.getDouble("mixStartMs") {
+        guard let end = call.getDouble("endMs"),
+          let window = MixPlaybackWindow(startMs: first, endMs: end)
+        else {
+          call.reject("Invalid mix bounds")
+          return
+        }
+        mixWindow = window
+      }
       if let end = call.getDouble("endMs") {
         item.forwardPlaybackEndTime = CMTime(seconds: end / 1000, preferredTimescale: 1000)
       }
       let p = AVPlayer(playerItem: item)
       player = p
       Self.active=self
-      let start = call.getDouble("startMs") ?? 0
+      let cursor = call.getDouble("startMs") ?? 0
+      let start = mixWindow.map {
+        $0.seek(cursor / 1000, duration: .nan) * 1000
+      } ?? cursor
       observation = item.observe(\.status, options: [.new]) { [weak self] item, _ in
         DispatchQueue.main.async {
           guard let self = self, self.player?.currentItem === item else { return }
@@ -215,6 +256,25 @@ import MediaPlayer
   private func seekPosition(_ seconds:Double) {
     guard ready,seconds.isFinite else {return}
     let duration=player?.currentItem?.duration.seconds ?? seconds
+    if let window = mixWindow, let player {
+      // Send the new position and its seek counter together. A delayed
+      // callback for a previous scrub must not claim the current position.
+      let request = UUID()
+      pendingMixSeek = request
+      ended = false
+      let position = window.seek(seconds, duration: duration)
+      player.seek(to: CMTime(seconds: position, preferredTimescale: 1000),
+                  toleranceBefore: .zero, toleranceAfter: .zero) {
+        [weak self] finished in
+        DispatchQueue.main.async {
+          guard let self, self.pendingMixSeek == request else { return }
+          self.pendingMixSeek = nil
+          if finished { self.mixSeek += 1 }
+          self.publish()
+        }
+      }
+      return
+    }
     let target=duration.isFinite ? min(duration,max(0,seconds)) : max(0,seconds)
     ended=false
     player?.seek(to:CMTime(seconds:target,preferredTimescale:1000),toleranceBefore:.zero,toleranceAfter:.zero)
@@ -249,9 +309,14 @@ import MediaPlayer
   @objc func pause(_ call: CAPPluginCall) { run(call) { self.player?.pause() } }
   @objc func seek(_ call: CAPPluginCall) {
     run(call) {
+      self.pendingMixSeek = nil
       self.ended = false
+      let requested = max(0, call.getDouble("position") ?? 0)
+      let duration = self.player?.currentItem?.duration.seconds ?? .nan
+      let target = self.mixWindow?.seek(requested, duration: duration)
+        ?? requested
       self.player?.seek(
-        to: CMTime(seconds: max(0, call.getDouble("position") ?? 0), preferredTimescale: 1000),
+        to: CMTime(seconds: target, preferredTimescale: 1000),
         toleranceBefore: .zero, toleranceAfter: .zero)
     }
   }

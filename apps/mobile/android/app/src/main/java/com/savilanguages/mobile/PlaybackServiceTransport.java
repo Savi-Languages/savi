@@ -17,6 +17,8 @@ import androidx.media3.exoplayer.Renderer;
 @androidx.annotation.OptIn(markerClass = UnstableApi.class)
 abstract class PlaybackServiceTransport extends PlaybackServiceSystem {
   private PlayerMessage boundaryMessage;
+  long mixStartMs = -1;
+  int mixSeek = 0;
   boolean advancingQueued=false;
   // Only an explicit Play after retirement can arm this. Never persist it.
   boolean waitingForFile;
@@ -44,6 +46,10 @@ abstract class PlaybackServiceTransport extends PlaybackServiceSystem {
   }
 
   void seek(long position) {
+    seek(position, true);
+  }
+
+  void seek(long position, boolean fromSystem) {
     if (player == null && waitingForFile && currentUri != null) {
       // Cold Play was holding at EOF for B. A deliberate seek back into A
       // takes precedence, even if B finishes downloading during preparation.
@@ -55,7 +61,9 @@ abstract class PlaybackServiceTransport extends PlaybackServiceSystem {
     if(player==null||!ready)return;
     sampleListening(); listening(this).clock.discontinuity();finishHeard();
     ended=false;
-    player.seekTo(PlaybackSeek.target(position,player.getDuration()));
+    if (fromSystem && mixStartMs >= 0) mixSeek++;
+    player.seekTo(PlaybackSeek.target(
+        position, player.getDuration(), mixStartMs, endMs));
   }
   void navigate(boolean next) {
     if(player==null||!ready)return;
@@ -280,6 +288,11 @@ abstract class PlaybackServiceTransport extends PlaybackServiceSystem {
       }
       return;
     }
+    // System Play may arrive while the WebView is loading the next clip.
+    // Never replay from file zero or start past this clip's boundary.
+    if (mixStartMs >= 0 && (ended || !ready ||
+        player.getPlaybackState() == Player.STATE_ENDED ||
+        player.getCurrentPosition() >= endMs)) return;
     if (!foregroundForPlay()) return;
     if (player.getPlaybackState() == Player.STATE_ENDED) {
       if (queued != null && endMs < 0) {
@@ -325,6 +338,8 @@ abstract class PlaybackServiceTransport extends PlaybackServiceSystem {
     sampleListening(); listening(this).finish();finishHeard();
     saveCheckpoint(true);
     setBoundary(-1);
+    mixStartMs = -1;
+    mixSeek = 0;
     ready = false;
     sleepDeadline = -1;
     if (player != null) {

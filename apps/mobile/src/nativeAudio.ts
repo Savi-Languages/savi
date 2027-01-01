@@ -82,6 +82,7 @@ class NativeAudio extends NativeMediaClock {
   private readiness = Promise.resolve();
   private playIntent = 0;
   private pendingClipPause = false;
+  private mixSeek = 0;
   private queueIntent = 0;
   private queued: {
     src: string;
@@ -129,6 +130,10 @@ class NativeAudio extends NativeMediaClock {
       s.episodeId !== this.queued?.info.episodeId
     )
       return;
+    // Reject a pre-seek pause before it can acknowledge a later Pause.
+    const mixSeek = s.mixSeek ?? 0;
+    if (this.options.mixStartMs != null && mixSeek < this.mixSeek && !s.error)
+      return;
     // Native state can already be in flight when the user pauses a clip.
     // Wait for its paused state before accepting lock-screen Play again.
     if (this.pendingClipPause) {
@@ -160,7 +165,15 @@ class NativeAudio extends NativeMediaClock {
       void previous?.dispose();
       adoptedTrack = true;
     }
+    // An external seek can arrive after a long gap between native ticks.
+    // Split the listening clock before exposing the new media position.
+    const moved = this.options.mixStartMs != null && mixSeek > this.mixSeek;
+    if (moved) {
+      this.mixSeek = mixSeek;
+      this.dispatchEvent(new Event("seeking"));
+    }
     this.publishClock(s, adoptedTrack);
+    if (moved && !s.error) this.dispatchEvent(new Event("seeked"));
   }
   /** Pull the foreground service's state when a retained player gets a new
    * React view.  Events are lossy across a WebView remount, so this makes the
@@ -220,6 +233,7 @@ class NativeAudio extends NativeMediaClock {
       return;
     }
     this.id = crypto.randomUUID();
+    this.mixSeek = 0;
     this.ended = false;
     this.lastNativeEnded = false;
     this.readyState = 0;
@@ -262,6 +276,9 @@ class NativeAudio extends NativeMediaClock {
           url: source.url,
           startMs: initialMs,
           endMs: this.boundary,
+          ...(this.options.mixStartMs != null
+            ? { mixStartMs: this.options.mixStartMs }
+            : {}),
           ...(this.options.resumeOwner
             ? { owner: this.options.resumeOwner }
             : {}),

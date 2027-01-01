@@ -12,6 +12,8 @@ export type State = {
   resumePositionMs?: number;
   error?: string;
   heardTracking?: boolean;
+  /** Increments when system controls seek within this mix clip. */
+  mixSeek?: number;
 };
 interface Player {
   load(options: {
@@ -19,6 +21,7 @@ interface Player {
     url: string;
     startMs: number;
     endMs?: number;
+    mixStartMs?: number;
     owner?: string;
     episodeId?: string;
   }): Promise<void>;
