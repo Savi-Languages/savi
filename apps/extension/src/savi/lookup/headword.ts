@@ -3,7 +3,7 @@
 // and hover-dict already imports word-panel — sharing it either way round would
 // close an import cycle.
 
-import { uniqueReading } from '@savi/shared/japanese-reading';
+import { hiraganaReading, uniqueReading } from '@savi/shared/japanese-reading';
 import { SaviDictEntry, SaviToken } from '../capture/daemon-client';
 
 /** The reading to print beside the headword we actually SHOW.
@@ -26,7 +26,9 @@ export function headwordReading(term: string, token: SaviToken, entries: SaviDic
                   entries.filter((entry) => entry.kanji.includes(term))
               )
             : lemmaReading(term, entries);
-    return reading && reading !== term ? reading : undefined;
+    if (!reading || reading === term) return;
+    // Match the reader's kana guide without changing the subtitle or lookup key.
+    return /\p{Script=Han}/u.test(term) ? hiraganaReading(reading) : reading;
 }
 
 /** Keep a conjugated reading beside the spelling it belongs to. */

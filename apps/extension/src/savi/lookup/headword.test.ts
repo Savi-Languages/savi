@@ -15,6 +15,12 @@ describe('headwordReading', () => {
         expect(headwordReading('容疑者', tok('容疑者', 'ようぎしゃ'), [])).toBe('ようぎしゃ');
     });
 
+    it('shows the same pronunciation guide as the reader for kanji without rewriting a kana word', () => {
+        expect(headwordReading('明日', tok('明日', 'アシタ'), [])).toBe('あした');
+        expect(headwordReading('明日', tok('明日', 'ｱｽ'), [])).toBe('あす');
+        expect(headwordReading('コーヒー', tok('コーヒー', 'コーヒー'), [])).toBeUndefined();
+    });
+
     it('uses only an unambiguous matching dictionary fallback for the written word', () => {
         const same = tok('切符');
         const entries = [entry(['別'], ['べつ']), entry(['切符'], ['きっぷ'])];
