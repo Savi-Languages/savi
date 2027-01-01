@@ -28,6 +28,17 @@ export default defineConfig({
   // Starting the dictionary preview must not invalidate a running web app's
   // dependency cache and reload its current page.
   cacheDir: localDictionary ? "node_modules/.vite-reading" : undefined,
+  // Include the mobile import worker in the QA dependency scan. Discovering
+  // its SQLite dependencies on file selection reloads the Settings route.
+  optimizeDeps: process.env.SAVI_QA_PORT
+    ? {
+        entries: [
+          "index.html",
+          "qa/*.html",
+          "../mobile/src/ankiCollection.worker.ts",
+        ],
+      }
+    : undefined,
   resolve: {
     alias: {
       "@ui": fileURLToPath(new URL("../../packages/ui/src", import.meta.url)),

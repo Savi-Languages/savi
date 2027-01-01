@@ -12,6 +12,7 @@ export function VocabularyImportSummary({
   cancel: () => void;
 }) {
   const [page, setPage] = useState(0);
+  const [expanded, setExpanded] = useState(false);
   const { entries, unit, mature, known, inProgress, duplicates, excluded } =
     preview;
   const pages = Math.ceil(entries.length / pageSize);
@@ -26,24 +27,26 @@ export function VocabularyImportSummary({
         Unsupported or ineligible {unit} · {excluded}
       </p>
       {entries.length > 0 && (
-        <details>
+        <details onToggle={(event) => setExpanded(event.currentTarget.open)}>
           <summary>Review each entry ({entries.length})</summary>
-          <ol start={start + 1} aria-label="Source entries">
-            {entries.slice(start, start + pageSize).map((row, index) => (
-              <li key={start + index}>
-                <small>
-                  {unit === "lines" ? "Line " : "Note "}
-                  {row.source}
-                  {row.card ? " · Card " + row.card : ""}
-                </small>
-                {row.word && <strong lang="ja">{row.word}</strong>}
-                <span>
-                  {row.reason ?? "New"}
-                  {row.days ? " · " + row.days + " days" : ""}
-                </span>
-              </li>
-            ))}
-          </ol>
+          {expanded && (
+            <ol start={start + 1} aria-label="Source entries">
+              {entries.slice(start, start + pageSize).map((row, index) => (
+                <li key={start + index}>
+                  <small>
+                    {unit === "lines" ? "Line " : "Note "}
+                    {row.source}
+                    {row.card ? " · Card " + row.card : ""}
+                  </small>
+                  {row.word && <strong lang="ja">{row.word}</strong>}
+                  <span>
+                    {row.reason ?? "New"}
+                    {row.days ? " · " + row.days + " days" : ""}
+                  </span>
+                </li>
+              ))}
+            </ol>
+          )}
           {pages > 1 && (
             <div className="flex items-center justify-between">
               <button disabled={!page} onClick={() => setPage(page - 1)}>

@@ -138,7 +138,9 @@ it("explains individual cards even when only a sibling qualifies", async () => {
   expect(api.wordsBuckets).toHaveBeenCalledWith("ja", true);
   expect(region.textContent).toContain("Unsupported or ineligible cards · 3");
   fireEvent.click(screen.getByText(/Review each entry/));
-  const rows = screen.getAllByRole("listitem").map((el) => el.textContent);
+  const rows = (await screen.findAllByRole("listitem")).map(
+    (el) => el.textContent,
+  );
   expect(rows).toEqual([
     expect.stringMatching(/Card 1.*猫.*Duplicate/),
     expect.stringMatching(/Card 2.*Suspended/),
@@ -379,7 +381,7 @@ it("cancels a delayed preview without changing the next one", async () => {
   expect(first.aborted).toBe(true);
   configureVocabularyImport(async () => ({ notes: [note("仕事", 21)] }));
   choose();
-  await screen.findByRole("button", { name: "仕事" });
+  await screen.findByText("仕事");
   await act(async () => release());
   expect(screen.queryByText("雨")).toBeNull();
   expect(button("仕事").getAttribute("aria-pressed")).toBe("true");
