@@ -566,6 +566,30 @@ async function downloadOfflineMix(
     if (info.project.use.hasTouch) await button("10 min").tap();
     else await button("10 min").press("Enter");
     await expect(button("10 min")).toHaveAttribute("aria-pressed", "true");
+    const choices = page.getByRole("group", { name: "Material" });
+    await button("Difficult").focus();
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+    const fits = await choices.getByRole("button").evaluateAll((buttons) =>
+      buttons.map((button) => {
+        const text = document.createRange();
+        text.selectNodeContents(button);
+        return (
+          text.getClientRects().length === 1 &&
+          button.scrollWidth <= button.clientWidth &&
+          button.getBoundingClientRect().height >= 44
+        );
+      }),
+    );
+    expect(fits).toEqual([true, true, true, true]);
+    for (const theme of ["dark", "light"]) {
+      await page.evaluate((value) => {
+        document.documentElement.dataset.coast = value;
+      }, theme);
+      await page.screenshot({
+        path: info.outputPath("mix-choices-" + theme + ".png"),
+        animations: "disabled",
+      });
+    }
     await button("Difficult").click();
     await button("Build mix").click();
     await expect(page.getByText(/No difficult lines fit/)).toBeVisible();

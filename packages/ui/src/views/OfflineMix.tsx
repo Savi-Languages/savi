@@ -500,6 +500,7 @@ export default function OfflineMix({
         <ChoiceGroup
           kind="filter"
           label="Material"
+          className="mix-material"
           disabled={busy}
           value={focus}
           onChange={setFocus}

@@ -6,6 +6,18 @@
   max-width: 42rem;
   overflow-wrap: anywhere;
 }
+dialog.coast-dialog[open] .coast-mix .coast-choice > button {
+  flex-basis: 0;
+  min-height: 44px;
+  padding-inline: var(--coast-space-1);
+}
+@media (max-width: 559px) {
+  dialog.coast-dialog[open] .coast-mix .mix-material {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    border-radius: 16px;
+  }
+}
 .coast-mix .mix-controls {
   display: flex;
   flex-wrap: wrap;
