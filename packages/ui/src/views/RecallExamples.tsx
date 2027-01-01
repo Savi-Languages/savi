@@ -18,11 +18,25 @@ export default function RecallExamples({
   lang: string;
   close(): void;
 }) {
-  const { items, failed, setRetry } = useSavedItems(lang);
+  const saved = useSavedItems(lang, true);
+  const practice = useSavedItems(lang);
   const [selected, select] = useState<string>();
   if (owner !== learnerKey()) return null;
+  // The practice endpoint can omit Known bookmarks. Saved alone excludes
+  // active reviews without a bookmark. Keep each original ID only once.
+  const targets = new Set(terms);
+  const byId = new Map(
+    [...(practice.items ?? []), ...(saved.items ?? [])]
+      .filter((row) => targets.has(row.focus))
+      .map((row) => [row.id, row]),
+  );
+  const items = [...byId.values()].sort(
+    (a, b) => b.createdAtMs - a.createdAtMs,
+  );
+  const failed = saved.failed || practice.failed;
+  const loaded = !!saved.items && !!practice.items;
   const matches = terms.flatMap((term) =>
-    historyGroups(items ?? [], term, lang).map((group) => group[0]),
+    historyGroups(items, term, lang).map((group) => group[0]),
   );
   const current = matches.find((item) => item.id === selected);
   return (
@@ -30,13 +44,18 @@ export default function RecallExamples({
       {failed && (
         <button
           className="coast-sheet-row"
-          onClick={() => setRetry((n) => n + 1)}
+          onClick={() => {
+            if (saved.failed) saved.setRetry((n) => n + 1);
+            if (practice.failed) practice.setRetry((n) => n + 1);
+          }}
         >
           Retry loading examples
         </button>
       )}
-      {!failed && !items && <p role="status">Finding examples…</p>}
-      {items && !matches.length && <p>No matching examples in your library.</p>}
+      {!failed && !loaded && <p role="status">Finding examples…</p>}
+      {!failed && loaded && !matches.length && (
+        <p>No matching examples in your library.</p>
+      )}
       {matches.map((item) => (
         <button
           key={item.id}

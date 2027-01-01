@@ -90,6 +90,7 @@ if (practice === "before" || practice === "after") {
     lineEndMs: 1000,
     focus: "猫",
     meaning: "cat",
+    feedback: "already_known",
     state: "bookmark",
     kind: "bookmark",
     bookmarked: true,

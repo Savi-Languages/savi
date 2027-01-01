@@ -81,8 +81,15 @@ export function serveReadingReview(
       ]),
     );
   }
-  if (path === "/v2/watch-review" && method === "GET")
+  if (path === "/v2/watch-review" && method === "GET") {
+    // Known items stay bookmarked even after leaving the practice shelf.
+    if (
+      fixtureOptions.has("recallPractice") &&
+      request.url.searchParams.get("saved") !== "true"
+    )
+      return respond({ items: [] });
     return respond({ items });
+  }
   if (path === "/v2/watch-review" && method === "POST") {
     if (fixture.failBookmark) {
       fixture.failBookmark = false;
