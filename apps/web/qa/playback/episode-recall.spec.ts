@@ -1,22 +1,12 @@
 import { expect, test } from "@playwright/test";
-import { waitForAudioProgress } from "../audioProgress";
-
-// WebKit can report the pause before it lands the correction seek. Check the
-// final boundary before starting the next preview on the same audio element.
-function stoppedAt(e: HTMLAudioElement, end: number) {
-  return (
-    e.paused &&
-    !e.seeking &&
-    e.readyState >= 2 &&
-    Math.abs(e.currentTime - end) < 0.3
-  );
-}
+import { stoppedAt, waitForAudioProgress } from "../audioProgress";
 
 test("plays the sampled audio before revealing the reading cue", async ({
   page,
 }) => {
+  // Keep decoding past 3.5s possible. The short clip ends inside tolerance.
   await page.goto(
-    "/qa/reading.html?wordDialog=episode&ankiFilePreview&httpAudio",
+    "/qa/reading.html?wordDialog=episode&ankiFilePreview&httpAudio=long",
   );
   const button = (name: string) =>
     page.getByRole("button", { name, exact: true });

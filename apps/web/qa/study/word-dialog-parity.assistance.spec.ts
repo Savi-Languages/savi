@@ -1,7 +1,7 @@
 import { open, usesHttpAudio } from "./word-dialog-parity.testFixtures";
 import { rainInPassage } from "../readingLookups";
 import { test, expect } from "@playwright/test";
-import { waitForAudioProgress } from "../audioProgress";
+import { stoppedAt, waitForAudioProgress } from "../audioProgress";
 
 for (const mode of ["reading", "episode"]) {
   test(`${mode} grounds cloud explanations in the surrounding passage`, async ({
@@ -94,14 +94,7 @@ for (const mode of ["reading", "episode"]) {
       expect(new URL(src).searchParams.get("capture")).toBe("qa-capture-1");
     }
     await waitForAudioProgress(audio, 2);
-    await expect
-      .poll(() =>
-        audio.evaluate(
-          (e: HTMLAudioElement) =>
-            e.paused && Math.abs(e.currentTime - 3.5) < 0.3,
-        ),
-      )
-      .toBe(true);
+    await expect.poll(() => audio.evaluate(stoppedAt, 3.5)).toBe(true);
     if (mode === "episode") {
       await page.locator("audio").first().dispatchEvent("ended");
       expect(

@@ -14,7 +14,8 @@ export function usesHttpAudio(mode: string) {
 async function open(page: Page, mode: string, flags = "") {
   await page.goto(
     `/qa/reading.html?wordDialog=${mode}&ankiFilePreview${flags}` +
-      (usesHttpAudio(mode) ? "&httpAudio" : ""),
+      // The 3.5s sentence stop needs room before the clip's natural end.
+      (usesHttpAudio(mode) ? "&httpAudio=long" : ""),
   );
   if (mode === "reading") {
     await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
