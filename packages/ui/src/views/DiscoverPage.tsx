@@ -3,6 +3,7 @@ import { bookArt } from "./bookArt";
 import ReadingDialog from "./ReadingDialog";
 import PickComparison from "./PickComparison";
 import CatalogPicks from "./CatalogPicks";
+import { pickPriority, pickReason } from "../lib/pickOrder";
 import Icon from "./Icon";
 import Recommendations, { preferences, useScores } from "./Recommendations";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -148,6 +149,7 @@ function Picks({
   const [speed, cap] = useState("");
   const [language, dialect] = useState("");
   const [minimum, requireFamiliar] = useState("");
+  const [order, sortBy] = useState("recommended");
   const candidates = useMemo(
     () =>
       latestEpisodeReadings(
@@ -202,7 +204,8 @@ function Picks({
     )
     .sort(
       (a, b) =>
-        (scores.get(b.id)?.score ?? 0) - (scores.get(a.id)?.score ?? 0) ||
+        pickPriority(order, scores.get(b.id)) -
+          pickPriority(order, scores.get(a.id)) ||
         Number(inProgress(b)) - Number(inProgress(a)) ||
         (b.progress.lastReadAtMs ?? b.updatedAtMs) -
           (a.progress.lastReadAtMs ?? a.updatedAtMs),
@@ -250,6 +253,16 @@ function Picks({
           <option value="books">Books</option>
         </select>
       </header>
+      {candidates.length > 1 && format !== "movies" && (
+        <label className="pick-order">
+          Pick order
+          <select value={order} onChange={(e) => sortBy(e.target.value)}>
+            <option value="recommended">Recommended</option>
+            <option value="easier">Easier first</option>
+            <option value="harder">Harder first</option>
+          </select>
+        </label>
+      )}
       <details className="coast-pick-filters">
         <summary>Filter picks</summary>
         <label>
@@ -309,11 +322,13 @@ function Picks({
           Estimates use up to 20 saved lines near your place. Familiarity counts
           known words among distinct words in your vocabulary history. Filters
           exclude titles missing that measurement. Language tags come from the
-          source and may not identify the speaker’s accent.
+          source and may not identify the speaker’s accent. Open a title to save
+          its text here. Estimates do not measure comprehension.
         </p>
         <button
           onClick={() => {
             search("");
+            sortBy("recommended");
             cap("");
             limit("");
             dialect("");
@@ -337,11 +352,9 @@ function Picks({
               </p>
             )}
             <p>
-              {inProgress(first)
-                ? "Continue where you left off."
-                : scores.get(first.id)?.learning
-                  ? "Practice words you’re learning."
-                  : "From your library"}
+              {inProgress(first) && "Continue where you left off. "}
+              {!checking &&
+                pickReason(order, preferences(lang), scores.get(first.id))}
             </p>
             <footer>
               <button

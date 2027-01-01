@@ -123,6 +123,19 @@
   margin: 10px 0;
 }
 
+.pick-order {
+  color: var(--coast-ink);
+  font-size: 15px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.pick-order select {
+  max-width: 100%;
+}
+
 .coast-pick-filters {
   color: var(--coast-ink);
   margin-bottom: 12px;

@@ -162,6 +162,12 @@ export function serveReadingLibrary(
       generatedAt: Date.now(),
     });
   }
+  if (fixtureOptions.has("comparePicks") && path === "/v2/words/ja/buckets")
+    return respond({
+      buckets: fixtureOptions.has("learnedCat")
+        ? { 学校: "new", 猫: "known" }
+        : { 学校: "known", 猫: "new" },
+    });
   if (fixtureOptions.has("vocabulary") && path === "/v2/words/ja/buckets") {
     return respond({ buckets: { 学校: "known" } });
   }

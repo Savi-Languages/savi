@@ -1,5 +1,6 @@
 import type { ReadingQaFixture } from "./readingFixture";
 import type { ReadingQaRequest } from "./readingRequests";
+const triedCatalog = new WeakSet<ReadingQaFixture>();
 export function serveReadingCoast(
   fixture: ReadingQaFixture,
   request: ReadingQaRequest,
@@ -26,6 +27,38 @@ export function serveReadingCoast(
     }
   }
   if (fixtureOptions.has("coastForecast")) {
+    if (fixtureOptions.has("catalogPilot")) {
+      const movie = {
+        tmdbId: 81,
+        title: "Moonlight station",
+        year: 2025,
+        posterUrl: null,
+      };
+      if (path === "/v2/media/search") {
+        if (!triedCatalog.has(fixture)) {
+          triedCatalog.add(fixture);
+          return respond({ error: "Catalog unavailable" }, 501);
+        }
+        const show = {
+          ...movie,
+          title: "Moonlight " + "Express".repeat(8),
+          year: 2024,
+        };
+        const title = url.searchParams.get("type") === "movie" ? movie : show;
+        const term = url.searchParams.get("q")?.toLowerCase();
+        return respond({
+          results:
+            term && title.title.toLowerCase().includes(term) ? [title] : [],
+        });
+      }
+      if (path === "/v2/media/movie/81")
+        return respond({
+          ...movie,
+          genres: [],
+          rating: null,
+          runtimeMinutes: 98,
+        });
+    }
     if (path === "/v2/media/simulations")
       return respond({ simulations: fixture.forecastSaved ? [forecast] : [] });
     if (path === "/v2/media/simulations/coast") {

@@ -226,3 +226,153 @@ test("filters measured picks using the current place", async ({
     });
   }
 });
+
+const catalog = picks + "&coastForecast&catalogPilot";
+const catalogFilm = "Moonlight station";
+const catalogShow = "Moonlight " + "Express".repeat(8);
+
+test("catalog retries, restores shows and opens the right film", async ({
+  page,
+}, info) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.addInitScript((key) => localStorage.setItem(key, "[]"), records);
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  const dialog = page.getByRole("dialog", { name: "Find a title" });
+  const query = dialog.getByLabel("Show name");
+  const hide = button("Hide " + catalogShow + " 2024");
+  await page.goto(catalog);
+  await expect(
+    page.getByText(/No more titles in this selection/),
+  ).toBeVisible();
+  await expect(page.locator(".discover-page > article")).toHaveCount(0);
+  await button("Search catalog").press("Enter");
+  await expect(dialog.getByText(/Language, pace and transcript/)).toBeVisible();
+  await query.fill("Moon");
+  await query.press("Enter");
+  await expect(dialog.getByText(/isn't configured/)).toBeVisible();
+  await expect(hide).toHaveCount(0);
+  await button("Retry search").press("Enter");
+  await expect(hide).toBeVisible();
+  await hide.focus();
+  for (const theme of ["dark", "light"]) {
+    await page.evaluate((value) => {
+      document.documentElement.dataset.coast = value;
+    }, theme);
+    const list = dialog.locator(".coast-title-search");
+    expect(await list.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+      true,
+    );
+    await page.screenshot({
+      path: info.outputPath("catalog-" + theme + ".png"),
+      animations: "disabled",
+    });
+  }
+  await hide.press("Enter");
+  await expect(query).toBeFocused();
+  await expect(dialog.getByText(/All matching titles/)).toBeVisible();
+  await page.goto(catalog);
+  await button("Search catalog").click();
+  await query.fill("Moon");
+  await query.press("Enter");
+  await button("Retry search").click();
+  await expect(dialog.getByText(/All matching titles/)).toBeVisible();
+  await dialog.getByRole("button", { name: "Movies", exact: true }).click();
+  const film = dialog.getByLabel("Film name");
+  await film.fill("Moon");
+  await film.press("Enter");
+  const result = dialog.getByRole("button", { name: /^Moonlight station/ });
+  await expect(result).toBeVisible();
+  await expect(dialog.getByText("Show hidden matches")).toHaveCount(0);
+  await result.click();
+  const plan = page.getByRole("dialog", { name: "Viewing plan" });
+  await expect(plan.getByRole("heading", { name: catalogFilm })).toBeVisible();
+  await expect(plan.getByText(/98 min/)).toBeVisible();
+  await plan.getByRole("button", { name: "Back", exact: true }).click();
+  await dialog.getByRole("button", { name: "Shows", exact: true }).click();
+  await query.fill("Moon");
+  await query.press("Enter");
+  await button("Show hidden matches").click();
+  await expect(hide).toBeVisible();
+});
+
+test("full saved texts explain coverage and open the preparation line", async ({
+  page,
+}, info) => {
+  const first = "School";
+  const second = "Garden " + "Footpath".repeat(6);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.addInitScript(
+    ({ key, titles }) => {
+      const rows = titles.map((title, i) => ({
+        document: {
+          id: i
+            ? "33333333-3333-4333-8333-333333333333"
+            : "44444444-4444-4444-8444-444444444444",
+          title,
+          author: "Test",
+          lang: "ja",
+          sentences: [
+            "学校。",
+            i ? "猫。" : "学校。",
+            i ? "猫。" : "学校。",
+          ].map((text) => ({ text })),
+        },
+        progress: {
+          sentence: 0,
+          audioMs: 0,
+          bookmarks: [],
+          archived: false,
+          finished: false,
+          audioFileId: null,
+        },
+        version: 1,
+        updatedAtMs: 1,
+      }));
+      localStorage.setItem(key, JSON.stringify(rows));
+    },
+    { key: records, titles: [first, second] },
+  );
+  const route = picks + "&vocabulary&comparePicks";
+  const top = page.locator(".discover-page > article");
+  const order = page.getByLabel("Pick order");
+  await page.goto(route);
+  await expect(top).toContainText("Balanced");
+  await expect(top.locator("h2")).toHaveText(first);
+  await order.selectOption("harder");
+  await expect(top.locator("h2")).toHaveText(second);
+  await expect(top).toContainText("Harder first");
+  await order.selectOption("easier");
+  await expect(top.locator("h2")).toHaveText(first);
+  await page.goto(route + "&learnedCat");
+  await expect(top).toContainText("Balanced");
+  await expect(top.locator("h2")).toHaveText(second);
+  await page.goto(route);
+  await expect(top).toContainText("Balanced");
+  await expect(top.locator("h2")).toHaveText(first);
+  const name = "Compare saved titles";
+  await page.getByRole("button", { name }).press("Enter");
+  const comparison = page.getByRole("dialog", { name });
+  await expect(comparison.getByText("100% of 3 word uses")).toBeVisible();
+  await expect(comparison.getByText("33.3% of 3 word uses")).toBeVisible();
+  await expect(comparison.getByText(/could reach 100%/)).toBeVisible();
+  const link = comparison.getByRole("button", { name: /猫.*2 uses.*Line 2/ });
+  await link.focus();
+  for (const theme of ["dark", "light"]) {
+    await page.evaluate((value) => {
+      document.documentElement.dataset.coast = value;
+    }, theme);
+    const body = comparison.locator(".pick-comparison");
+    expect(await body.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+      true,
+    );
+    await page.screenshot({
+      path: info.outputPath("compare-" + theme + ".png"),
+      animations: "disabled",
+    });
+  }
+  await link.press("Enter");
+  const active = page.locator('.reading-passage[aria-current="true"]');
+  await expect(active).toHaveAttribute("data-sentence", "1");
+  await expect(active).toContainText("猫");
+});

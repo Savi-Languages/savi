@@ -261,6 +261,11 @@ const repository = new ReadingRepository();
 void repository
   .setAudio(ID, sampleAudio(coastHome ? 42 : coastListen ? 37 : 12))
   .then(async () => {
+    if (fixtureOptions.has("comparePicks")) {
+      for (const row of fixture.records) {
+        await repository.open(row.document.id);
+      }
+    }
     if (fixtureOptions.has("assistantPilot") && fixtureOptions.has("plan")) {
       const { historyCache } = await import("@ui/lib/wordHistory");
       const history = historyCache(repository.cache, repository.scope, "ja");

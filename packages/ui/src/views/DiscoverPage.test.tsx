@@ -390,3 +390,66 @@ it("drops a delayed comparison if signed out", async () => {
   await act(async () => release());
   expect(screen.queryByText(/75% of 4/)).toBeNull();
 });
+
+function rankedBooks() {
+  shelf(
+    { ...book, durationMs: 20 * 60000 },
+    { ...episode, durationMs: 20 * 60000 + 1 },
+    { ...book, id: "mist", title: "Mist", updatedAtMs: 99 },
+  );
+  vi.mocked(
+    ReadingRepository.prototype.recommendationSample,
+  ).mockImplementation(async (id) => ({
+    speed: id === book.id ? 200 : 60,
+    words: new Set([id === book.id ? "tea" : id]),
+  }));
+  vi.mocked(api.wordsBuckets).mockResolvedValue({
+    buckets: { tea: "known", [episode.id]: "new" },
+  });
+}
+
+it("explains overrides and never promotes missing coverage", async () => {
+  rankedBooks();
+  render(<DiscoverPage picks />);
+  await screen.findByText(/100% familiar among 1/);
+  const first = () => screen.getByRole("article").textContent;
+  expect(first()).toContain("Morning tea");
+  expect(first()).toContain("Balanced");
+  choose("Pick order", "harder");
+  expect(first()).toContain("Coffee");
+  expect(first()).toContain("Harder first");
+  choose("Pick order", "easier");
+  expect(first()).toContain("Morning tea");
+  expect(first()).toContain("Easier first");
+  choose("Maximum duration", "20");
+  expect(screen.queryByText("Coffee")).toBeNull();
+  expect(first()).toContain("Morning tea");
+  fireEvent.click(screen.getByText("Clear filters"));
+  expect(first()).toContain("Balanced");
+});
+
+it("updates order and reasons when vocabulary or goals change", async () => {
+  rankedBooks();
+  render(<DiscoverPage picks />);
+  await screen.findByText(/100% familiar among 1/);
+  const first = () => screen.getByRole("article").textContent;
+  const options = () =>
+    fireEvent.click(screen.getByLabelText("Recommendations"));
+  const done = () => fireEvent.click(screen.getByText("See my picks"));
+  expect(first()).toContain("Morning tea");
+  vi.mocked(api.wordsBuckets).mockResolvedValue({
+    buckets: { tea: "new", [episode.id]: "known" },
+  });
+  options();
+  choose("Difficulty", "Comfortable");
+  done();
+  await waitFor(() => expect(first()).toContain("Comfortable"));
+  expect(first()).toContain("Coffee");
+  options();
+  choose("Difficulty", "Challenging");
+  choose("Speaking pace", "Faster");
+  done();
+  await waitFor(() => expect(first()).toContain("Challenging"));
+  expect(first()).toContain("Morning tea");
+  expect(first()).toContain("Faster");
+});
