@@ -29,11 +29,12 @@ export function playPlayerSentence(
   boundary: SubtitlePlaybackBoundary,
   startMs: number,
   endMs: number,
+  onProgress?: () => void,
 ) {
   // Replay owns the grouped sentence boundary now. A delayed native clock
   // from before its seek must not trigger the earlier tap-to-define stop.
   boundary.clear(preview.audio);
-  return preview.play(startMs, endMs);
+  return preview.play(startMs, endMs, onProgress);
 }
 
 interface PlayerTransportOptions {
@@ -354,7 +355,7 @@ export function usePlayerTransport({
   );
 
   const playSentencePreview = useCallback(
-    (line: SidecarLine) => {
+    (line: SidecarLine, onProgress?: () => void) => {
       const audio = audioRef.current;
       if (!audio) return Promise.reject(Error("Audio is not ready yet."));
       let preview = sentencePreviewRef.current;
@@ -374,6 +375,7 @@ export function usePlayerTransport({
         subtitleBoundaryRef.current,
         line.startMs,
         line.endMs,
+        onProgress,
       ).catch((e: unknown) => {
         const detail =
           e instanceof Error ? `${e.name}: ${e.message}` : String(e);

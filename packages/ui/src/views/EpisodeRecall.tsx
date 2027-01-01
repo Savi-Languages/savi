@@ -30,13 +30,14 @@ export default function EpisodeRecall({
   session: RecallSession;
   lang: string;
   lines: SidecarLine[];
-  play: (cue: SidecarLine) => Promise<void>;
+  play: (cue: SidecarLine, onProgress?: () => void) => Promise<void>;
   stop: () => void;
   close: () => void;
 }) {
   const [marks, update] = useState(() => session.read());
   const [status, show] = useState("Saved on device");
   const [heard, setHeard] = useState<string>();
+  const [waiting, setWaiting] = useState(false);
   const playback = useRef(0);
   const [failed, fail] = useState(false);
   const [started, start] = useState(marks.length > 1);
@@ -46,6 +47,7 @@ export default function EpisodeRecall({
   const attemptId = next?.id;
   useLayoutEffect(() => {
     setHeard(undefined);
+    setWaiting(false);
     fail(false);
     return () => {
       playback.current++;
@@ -74,11 +76,25 @@ export default function EpisodeRecall({
     setHeard(undefined);
     try {
       if (nextAttempt(session.read())?.id !== attemptId) return close();
-      await play(lines[cue]);
-      if (request !== playback.current) return;
-      if (nextAttempt(session.read())?.id === attemptId) setHeard(attemptId);
+      if (!next) return await play(lines[cue]);
+      setWaiting(true);
+      await play(lines[cue], () => {
+        if (request !== playback.current) return;
+        setWaiting(false);
+        try {
+          if (nextAttempt(session.read())?.id !== attemptId) return close();
+          setHeard(attemptId);
+        } catch {
+          close();
+        }
+      });
     } catch {
-      if (request === playback.current) fail(true);
+      if (request === playback.current) {
+        playback.current++;
+        setWaiting(false);
+        setHeard(undefined);
+        fail(true);
+      }
     }
   }
   function grade(value: boolean | null) {
@@ -161,6 +177,11 @@ export default function EpisodeRecall({
               </button>
             ) : (
               <p lang={lang}>{lines[next.cue].text}</p>
+            )}
+            {waiting && (
+              <p aria-live="polite">
+                Waiting for audio. If it stalls, replay or skip this line.
+              </p>
             )}
             <p>Did you understand the line?</p>
             {([true, false, null] as const).map((v, i) => (

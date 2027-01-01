@@ -107,3 +107,40 @@ test("recall hides the cue and resumes a skipped stage", async ({
   await dialog.getByText("Not yet", { exact: true }).click();
   await expect(dialog.getByText("Line 1 · reading")).toHaveCount(0);
 });
+
+test("a resolved play request alone cannot unlock a listening grade", async ({
+  page,
+}) => {
+  await page.goto(
+    "/qa/reading.html?wordDialog=episode&ankiFilePreview&httpAudio",
+  );
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  await button("Listen").click();
+  await button("Player settings").click();
+  await button("Episode recall").click();
+  const dialog = page.getByRole("dialog", { name: "Episode recall" });
+  await dialog.getByText("Start recall check").click();
+  const audio = page.locator("audio").first();
+  // Acknowledgement with no frames. Restore the real method for retry.
+  await audio.evaluate((node: HTMLAudioElement) => {
+    const play = node.play;
+    node.play = async () => {
+      node.play = play;
+      node.dataset.stalled = "yes";
+    };
+  });
+  const replay = dialog.getByText("Play original audio");
+  await replay.click();
+  await expect(audio).toHaveAttribute("data-stalled", "yes");
+  await expect(dialog.getByText(/Waiting for audio/)).toBeVisible();
+  await expect(dialog.getByText("Yes", { exact: true })).toBeDisabled();
+  await expect(dialog.getByText("Not yet", { exact: true })).toBeDisabled();
+  await expect(dialog.locator("[lang]")).toHaveCount(0);
+  await replay.click();
+  await waitForAudioProgress(audio, 0);
+  await expect(dialog.getByText("Yes", { exact: true })).toBeEnabled();
+  await expect(dialog.getByText(/Waiting for audio/)).toHaveCount(0);
+  await expect.poll(() => audio.evaluate(stoppedAt, 1)).toBe(true);
+  await expect(dialog.locator("[lang]")).toHaveCount(0);
+});

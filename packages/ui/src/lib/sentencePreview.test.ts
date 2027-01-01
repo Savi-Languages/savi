@@ -6,6 +6,7 @@ class AudioStub extends EventTarget {
   duration = 20;
   paused = true;
   ended = false;
+  seeking = false;
   boundaries: Array<number | null> = [];
 
   async play() {
@@ -22,6 +23,59 @@ class AudioStub extends EventTarget {
 }
 
 describe("sentence preview", () => {
+  it.each([false, true])(
+    "requires more than seek jitter for recall (native %s)",
+    async (native) => {
+      const audio = new AudioStub();
+      if (!native) Reflect.set(audio, "setPlaybackBoundary", undefined);
+      const preview = new SentencePreview(audio as unknown as HTMLAudioElement);
+      const heard = vi.fn();
+      await preview.play(2000, 3500, heard);
+      if (native) {
+        audio.currentTime = 19;
+        preview.tick(true);
+      }
+      for (const time of [2, 2.000722622, 2.01]) {
+        audio.currentTime = time;
+        preview.tick(true);
+      }
+      audio.seeking = true;
+      audio.currentTime = 2.25;
+      preview.tick(true);
+      audio.seeking = false;
+      audio.paused = true;
+      preview.tick(true);
+      expect(heard).not.toHaveBeenCalled();
+      audio.paused = false;
+      preview.tick(true);
+      preview.tick();
+      expect(heard).toHaveBeenCalledTimes(1);
+      audio.currentTime = 3.55;
+      preview.tick(true);
+      expect(audio.currentTime).toBe(3.5);
+      expect(audio.paused).toBe(true);
+    },
+  );
+
+  it("drops progress on cancel, replacement and boundary end", async () => {
+    const audio = new AudioStub();
+    const preview = new SentencePreview(audio as unknown as HTMLAudioElement);
+    const heard = vi.fn();
+    await preview.play(1000, 1500, heard);
+    preview.cancel();
+    audio.currentTime = 1.2;
+    preview.tick(true);
+    await preview.play(1000, 1500, heard);
+    await preview.play(1000, 1500);
+    audio.currentTime = 1.3;
+    preview.tick(true);
+    await preview.play(1000, 1500, heard);
+    audio.ended = true;
+    preview.consumeEnded();
+    preview.tick(true);
+    expect(heard).not.toHaveBeenCalled();
+  });
+
   it("keeps the newer boundary after a late play rejection", async () => {
     const audio = new AudioStub();
     let reject!: (reason: Error) => void;

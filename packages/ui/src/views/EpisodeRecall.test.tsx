@@ -123,11 +123,15 @@ it("sends pending answers in order and excludes skipped lines", async () => {
   expect(recallStats(marks, "listening").n).toBe(0);
   expect(vi.mocked(api.postJson)).toHaveBeenCalledTimes(3);
 });
+const played = async (_cue: unknown, onProgress?: () => void) => {
+  onProgress?.();
+};
+
 it("requires playback and replays misses after reading", async () => {
   const play = vi
     .fn()
     .mockRejectedValueOnce(Error())
-    .mockResolvedValue(undefined);
+    .mockImplementation(played);
   const session = open();
   render(
     <EpisodeRecall
@@ -173,7 +177,7 @@ function pending<T>() {
   });
   return { promise, resolve, reject };
 }
-function dialog(play = vi.fn().mockResolvedValue(undefined)) {
+function dialog(play = vi.fn().mockImplementation(played)) {
   const session = two();
   const stop = vi.fn();
   const close = vi.fn();
@@ -290,10 +294,46 @@ it("keeps cached text or unexpected fields out of recall uploads", async () => {
   expect(api.postJson).not.toHaveBeenCalled();
 });
 
+it("waits for actual playback and ignores a superseded clock", async () => {
+  const play = vi.fn().mockResolvedValue(undefined);
+  const { click, session } = dialog(play);
+  const disabled = () => screen.getByText("Yes").hasAttribute("disabled");
+  await act(async () => {
+    click("Play original audio");
+  });
+  expect(disabled()).toBe(true);
+  expect(screen.getByText(/Waiting for audio/)).toBeTruthy();
+  click("Not yet");
+  expect(session.read()).toHaveLength(1);
+  expect(screen.queryByText("電車")).toBeNull();
+  await act(async () => {
+    click("Play original audio");
+  });
+  act(() => play.mock.calls[0][1]());
+  expect(disabled()).toBe(true);
+  act(() => play.mock.calls[1][1]());
+  expect(disabled()).toBe(false);
+  expect(screen.queryByText(/Waiting for audio/)).toBeNull();
+  click("Yes");
+  expect(screen.getByText("Line 1 · reading")).toBeTruthy();
+});
+
+it("ignores clock updates under a different account", async () => {
+  const play = vi.fn().mockResolvedValue(undefined);
+  const { click, close } = dialog(play);
+  await act(async () => {
+    click("Play original audio");
+  });
+  Object.assign(api, { token: "dev:b" });
+  act(() => play.mock.calls[0][1]());
+  expect(close).toHaveBeenCalledTimes(1);
+  expect(screen.getByText("Yes").hasAttribute("disabled")).toBe(true);
+});
+
 it("requires new audio when sync replaces the cue", async () => {
   const server = pending<Snapshot["marks"]>();
   vi.mocked(api.postJson).mockReturnValueOnce(server.promise);
-  const play = vi.fn().mockResolvedValue(undefined);
+  const play = vi.fn().mockImplementation(played);
   const { click, stop } = dialog(play);
   await act(async () => {
     click("Play original audio");
@@ -308,7 +348,7 @@ it("requires new audio when sync replaces the cue", async () => {
   await act(async () => {
     click("Play original audio");
   });
-  expect(play).toHaveBeenLastCalledWith(pair.lines[1]);
+  expect(play).toHaveBeenLastCalledWith(pair.lines[1], expect.any(Function));
   expect(screen.getByText("Yes").hasAttribute("disabled")).toBe(false);
 });
 

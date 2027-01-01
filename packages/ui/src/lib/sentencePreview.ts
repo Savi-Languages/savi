@@ -9,6 +9,7 @@ export class SentencePreview {
   private awaitingStartMs: number | null = null;
   private stoppedAtBoundary = false;
   private generation = 0;
+  private progress?: { startMs: number; notify: () => void };
 
   constructor(readonly audio: BoundaryAudio) {}
 
@@ -16,7 +17,11 @@ export class SentencePreview {
     return this.stopAtMs !== null;
   }
 
-  async play(startMs: number, endMs: number): Promise<void> {
+  async play(
+    startMs: number,
+    endMs: number,
+    onProgress?: () => void,
+  ): Promise<void> {
     if (endMs <= startMs) return;
     this.audio.pause();
     this.cancel();
@@ -32,10 +37,33 @@ export class SentencePreview {
       // its post-seek position crosses the bridge, so only browser playback
       // can safely disarm this guard here.
       if (!this.audio.setPlaybackBoundary) this.awaitingStartMs = null;
+      if (onProgress && this.stopAtMs !== null) {
+        this.progress = { startMs, notify: onProgress };
+        this.checkProgress(this.audio.currentTime * 1000);
+      }
     } catch (error) {
       if (request !== this.generation) return;
       this.cancel();
       throw error;
+    }
+  }
+
+  private checkProgress(timeMs: number) {
+    // play() may resolve while the decoder is still stalled at the seek.
+    // Sample before finish() writes the stop position into the audio clock.
+    if (
+      this.progress &&
+      this.awaitingStartMs === null &&
+      this.stopAtMs !== null &&
+      !this.audio.paused &&
+      !this.audio.ended &&
+      !this.audio.seeking &&
+      timeMs > this.progress.startMs + 10 &&
+      timeMs <= this.stopAtMs
+    ) {
+      const { notify } = this.progress;
+      this.progress = undefined;
+      notify();
     }
   }
 
@@ -51,6 +79,7 @@ export class SentencePreview {
     ) {
       this.awaitingStartMs = null;
     }
+    this.checkProgress(timeMs);
     if (
       this.stopAtMs !== null &&
       this.awaitingStartMs === null &&
@@ -75,6 +104,7 @@ export class SentencePreview {
 
   cancel(): void {
     this.generation++;
+    this.progress = undefined;
     this.stopAtMs = null;
     this.awaitingStartMs = null;
     this.stoppedAtBoundary = false;
@@ -82,6 +112,7 @@ export class SentencePreview {
   }
 
   private finish(endMs: number): void {
+    this.progress = undefined;
     this.stoppedAtBoundary = true;
     this.stopAtMs = null;
     this.awaitingStartMs = null;
