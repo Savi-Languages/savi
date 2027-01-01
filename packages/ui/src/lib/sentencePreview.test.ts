@@ -23,6 +23,86 @@ class AudioStub extends EventTarget {
 }
 
 describe("sentence preview", () => {
+  function deferredBrowser() {
+    const audio = new AudioStub();
+    Reflect.set(audio, "setPlaybackBoundary", undefined);
+    let resolve!: () => void;
+    let reject!: (e: Error) => void;
+    const waiting = new Promise<void>((ok, fail) => {
+      resolve = ok;
+      reject = fail;
+    });
+    audio.play = () => {
+      audio.paused = false;
+      return waiting;
+    };
+    const preview = new SentencePreview(audio as unknown as HTMLAudioElement);
+    const heard = vi.fn();
+    const pending = preview.play(0, 1000, heard);
+    audio.currentTime = 0.2;
+    preview.tick(true);
+    expect(heard).not.toHaveBeenCalled();
+    return { audio, preview, heard, pending, resolve, reject };
+  }
+
+  it.each([false, true])(
+    "retains live progress when a boundary pauses pending play (abort %s)",
+    async (abort) => {
+      const { audio, preview, heard, pending, resolve, reject } =
+        deferredBrowser();
+      audio.pause = () => {
+        audio.paused = true;
+        if (abort) reject(new DOMException("Stopped at cue", "AbortError"));
+      };
+      audio.currentTime = 1.01;
+      preview.tick();
+      expect(audio.currentTime).toBe(1);
+      expect(audio.paused).toBe(true);
+      expect(heard).not.toHaveBeenCalled();
+      if (!abort) resolve();
+      await pending;
+      preview.tick(true);
+      expect(heard).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it.each(["interrupted", "seeking", "paused", "late", "decode", "media"])(
+    "does not credit pending playback after %s",
+    async (reason) => {
+      const { audio, preview, heard, pending, reject } = deferredBrowser();
+      if (reason === "media") Reflect.set(audio, "error", { code: 3 });
+      audio.seeking = reason === "seeking";
+      audio.paused = reason === "paused";
+      audio.currentTime = reason === "late" ? 1.5 : 1;
+      if (reason !== "interrupted") preview.tick(true);
+      const name = reason === "decode" ? "NotSupportedError" : "AbortError";
+      reject(new DOMException("Interrupted", name));
+      await expect(pending).rejects.toMatchObject({ name });
+      expect(heard).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["resolve", "abort", "replace"])(
+    "discards progress after cancellation at the boundary (%s)",
+    async (later) => {
+      const { audio, preview, heard, pending, resolve, reject } =
+        deferredBrowser();
+      audio.currentTime = 1;
+      preview.tick(true);
+      if (later === "replace") {
+        audio.play = async () => {
+          audio.paused = false;
+        };
+        await preview.play(2000, 3000);
+      } else preview.cancel();
+      if (later === "resolve") resolve();
+      else reject(new DOMException("Superseded", "AbortError"));
+      await pending;
+      expect(heard).not.toHaveBeenCalled();
+      expect(preview.isActive()).toBe(later === "replace");
+    },
+  );
+
   it.each([
     [1.001, true, false, false, 1],
     [1.05, false, false, false, 1],

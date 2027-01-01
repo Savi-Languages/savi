@@ -1,3 +1,5 @@
+import { wasInterrupted } from "./playbackHandoff";
+
 /** Native playback can stop at an exact millisecond while the WebView is
  * suspended. Browsers use the same contract through tick(). */
 type BoundaryAudio = HTMLAudioElement & {
@@ -9,7 +11,12 @@ export class SentencePreview {
   private awaitingStartMs: number | null = null;
   private stoppedAtBoundary = false;
   private generation = 0;
-  private progress?: { startMs: number; notify: () => void };
+  private progress?: {
+    startMs: number;
+    notify: () => void;
+    pending: boolean;
+    reachedEnd: boolean;
+  };
 
   constructor(readonly audio: BoundaryAudio) {}
 
@@ -30,21 +37,36 @@ export class SentencePreview {
     this.stopAtMs = endMs;
     this.awaitingStartMs = startMs;
     this.audio.setPlaybackBoundary?.(endMs);
+    const progress = onProgress
+      ? { startMs, notify: onProgress, pending: true, reachedEnd: false }
+      : undefined;
+    // A browser can deliver real time updates before play() settles.
+    // Native positions must still wait for the post-seek bridge update.
+    if (!this.audio.setPlaybackBoundary) this.progress = progress;
     try {
       await this.audio.play();
       if (request !== this.generation) return;
-      // Browser seeks are synchronous. Native playback resolves play() before
-      // its post-seek position crosses the bridge, so only browser playback
-      // can safely disarm this guard here.
-      if (!this.audio.setPlaybackBoundary) this.awaitingStartMs = null;
-      if (onProgress && this.stopAtMs !== null) {
-        this.progress = { startMs, notify: onProgress };
-        this.checkProgress(this.audio.currentTime * 1000);
-      }
     } catch (error) {
       if (request !== this.generation) return;
-      this.cancel();
-      throw error;
+      // finish() pauses at the boundary. WebKit can reject a still-pending
+      // play() for that pause even after the live clock crossed the cue.
+      if (
+        !progress?.reachedEnd ||
+        !this.stoppedAtBoundary ||
+        !wasInterrupted(error) ||
+        this.audio.error
+      ) {
+        this.cancel();
+        throw error;
+      }
+    }
+    if (!this.audio.setPlaybackBoundary) this.awaitingStartMs = null;
+    if (progress?.reachedEnd) {
+      progress.notify();
+    } else if (progress && this.stopAtMs !== null) {
+      progress.pending = false;
+      this.progress = progress;
+      this.checkProgress(this.audio.currentTime * 1000);
     }
   }
 
@@ -65,6 +87,12 @@ export class SentencePreview {
       Math.min(timeMs, this.stopAtMs) > this.progress.startMs + 10 &&
       timeMs <= this.stopAtMs + lateMs
     ) {
+      if (this.progress.pending) {
+        // Only keep a live crossing before our own stop. A correction seek
+        // or an interrupted request cannot make a cue answerable.
+        this.progress.reachedEnd = timeMs >= this.stopAtMs;
+        return;
+      }
       const { notify } = this.progress;
       this.progress = undefined;
       notify();
