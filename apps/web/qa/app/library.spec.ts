@@ -418,7 +418,7 @@ async function openDownloads(page: Page, single = false) {
 
 // In a private WebKit context the cache names survive navigation but the
 // entries disappear. Use a fresh, automatically removed disk profile for
-// the one test that reopens a saved recording after navigation.
+// tests that reopen a saved recording after navigation.
 const savedPlayback = test.extend({
   context: async (
     { playwright, browserName, baseURL, viewport, isMobile, hasTouch },
@@ -604,9 +604,47 @@ async function downloadOfflineMix(
   return { button, entry, calls, decoder };
 }
 
+savedPlayback(
+  "offline mix restores its paused clip after the app reloads",
+  async ({ page }) => {
+    const { entry, calls, button } = await openDownloads(page);
+    await entry.getByRole("button", { name: "Download audio" }).click();
+    await expect(entry.getByText("Remove download")).toBeVisible();
+    await button("On device").click();
+    await button("Offline mix").click();
+    await button("10 min").click();
+    await button("Build mix").click();
+    await button("Skip").click();
+    const cursor = page.getByRole("slider", { name: "Clip position" });
+    await cursor.fill("1700");
+    await expect(cursor).toHaveValue("1700");
+    // Discard React and the active blob URLs. Allow the test shell to
+    // reload, but take the source offline and deny episode requests.
+    await page.goto("about:blank");
+    calls.length = 0;
+    await page.unroute("**/v2/episodes/**");
+    await page.route("**/v2/episodes/**", (route) => {
+      calls.push(route.request().url());
+      return route.abort();
+    });
+    await page.goto("/qa/reading.html?shows&library&coastShelf&libraryOffline");
+    await button("Downloads").click();
+    await button("Offline mix").click();
+    await expect(button("10 min")).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByText(/2 of 2 ·/)).toBeVisible();
+    await expect(cursor).toHaveValue("1700");
+    await expect(button("Pause mix")).toHaveCount(0);
+    await button("Open scene").click();
+    await expect(page.locator(".mix-scene mark")).toHaveText("海の声");
+    await expect(cursor).toHaveValue("1700");
+    expect(calls).toEqual([]);
+  },
+);
+
 test("two devices resume a mix using only the account setting", async ({
   page,
   browser,
+  browserName,
   baseURL,
   viewport,
   isMobile,
@@ -685,6 +723,35 @@ test("two devices resume a mix using only the account setting", async ({
         animations: "disabled",
       });
     }
+    // Restoration alone can pass even if the second player cannot start.
+    const decodes = await phone.evaluate(
+      probeReadingWav,
+      Buffer.from(readingWavBytes()).toString("base64"),
+    );
+    const network: string[] = [];
+    await phone.route(/^https?:/, (route) => {
+      network.push(route.request().url());
+      return route.abort();
+    });
+    if (browserName !== "webkit") await second.setOffline(true);
+    if (decodes) {
+      const cursor = phone.getByRole("slider", { name: "Clip position" });
+      await other("Play mix").click();
+      await expect
+        .poll(async () => Number(await cursor.inputValue()))
+        .toBeGreaterThan(170);
+      await other("Pause mix").click();
+      await expect.poll(() => queuedMixTime(phone)).toBeGreaterThan(0);
+      expect(await queuedMixTime(phone)).toBeLessThanOrEqual(7000 - 170);
+      await expect(phone.getByText(/2 of 2 ·/)).toBeVisible();
+    } else {
+      info.annotations.push({
+        type: "media capability",
+        description: "The receiving browser cannot decode the WAV fixture.",
+      });
+      await expect(other("Retry")).toBeEnabled();
+    }
+    expect(network.filter((url) => url.includes("/v2/"))).toEqual([]);
   } finally {
     await second.close();
   }
