@@ -38,16 +38,16 @@ test("plays the sampled audio before revealing the reading cue", async ({
     ])
       node.addEventListener(name, log);
   });
-  const playCue = async (start: number) => {
-    await dialog.getByText("Play original audio").click();
+  const waitForCue = async (start: number, end: number) => {
     try {
-      await waitForAudioProgress(audio, start);
+      await waitForAudioProgress(audio, start, end);
     } catch (error) {
       console.error(events.slice(-30).join("\n"));
       throw error;
     }
   };
-  await playCue(0);
+  await dialog.getByText("Play original audio").click();
+  await waitForCue(0, 1);
   await expect(yes).toBeEnabled();
   await expect(dialog.locator("[lang]")).toHaveCount(0);
   await expect.poll(() => audio.evaluate(stoppedAt, 1)).toBe(true);
@@ -57,7 +57,8 @@ test("plays the sampled audio before revealing the reading cue", async ({
   await yes.click();
   await expect(dialog.getByText("Line 2 · listening")).toBeVisible();
   await expect(yes).toBeDisabled();
-  await playCue(2);
+  await dialog.getByText("Play original audio").click();
+  await waitForCue(2, 3.5);
   await expect(yes).toBeEnabled();
   await expect(dialog.locator("[lang]")).toHaveCount(0);
   await expect.poll(() => audio.evaluate(stoppedAt, 3.5)).toBe(true);
@@ -73,6 +74,7 @@ test("plays the sampled audio before revealing the reading cue", async ({
   await expect(dialog.getByText(/雨/)).toHaveCount(0);
   await dialog.getByText(/Replay line 1/).click();
   await expect(dialog.locator("[lang],mark")).toHaveCount(0);
+  await waitForCue(0, 1);
   await expect.poll(() => audio.evaluate(stoppedAt, 1)).toBe(true);
   await expect(dialog.getByText(/listening · 1 of 2/)).toBeVisible();
   await expect(dialog.getByText(/reading · 2 of 2/)).toBeVisible();
