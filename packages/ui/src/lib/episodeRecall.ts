@@ -97,15 +97,7 @@ export function recallKey(ep: LibraryEpisode, s: Sidecar) {
 
 const syncing = new Map<string, Promise<Snapshot>>();
 
-// Keep an offline, append-only copy until the server returns its winners.
-// The server accepts no text or paths. Reconcile baseline before answers.
-export function recallSession(
-  owner: string,
-  key: string,
-  first: Mark,
-  size: number,
-  capture?: FirstWords,
-) {
+function recallCache(owner: string, key: string, size: number) {
   const cache = JSON.stringify(["soak.recall.1", owner, key]);
   const local = cache + ":words:1";
   const guard = () => {
@@ -152,6 +144,50 @@ export function recallSession(
       throw Error("Check unavailable for this transcript.");
     return marks;
   };
+  return { cache, local, guard, valid };
+}
+
+// Reading evidence for a mix must never create a first view, grade a line
+// or upload results. Odd slots are listening, even slots are reading.
+export async function listeningChecks(
+  owner: string,
+  ep: LibraryEpisode,
+  s: Sidecar,
+) {
+  const { cache, guard, valid } = recallCache(
+    owner,
+    await recallKey(ep, s),
+    s.lines.length,
+  );
+  guard();
+  const checks = new Map<number, boolean>();
+  const raw = localStorage.getItem(cache);
+  if (!raw) return checks;
+  let marks: Mark[];
+  try {
+    marks = valid(JSON.parse(raw));
+  } catch {
+    return checks;
+  }
+  for (const mark of marks) {
+    if (mark.slot % 2 === 1 && mark.result !== null) {
+      const sample = marks[0].samples[(mark.slot - 1) / 2];
+      checks.set(sample.cue, mark.result);
+    }
+  }
+  return checks;
+}
+
+// Keep an offline, append-only copy until the server returns its winners.
+// The server accepts no text or paths. Reconcile baseline before answers.
+export function recallSession(
+  owner: string,
+  key: string,
+  first: Mark,
+  size: number,
+  capture?: FirstWords,
+) {
+  const { cache, local, guard, valid } = recallCache(owner, key, size);
   function originalWords(base: Mark) {
     guard();
     return wordBaseline(local, baselineId(base), capture);

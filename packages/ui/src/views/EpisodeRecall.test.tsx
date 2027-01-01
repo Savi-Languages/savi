@@ -12,6 +12,7 @@ import { api } from "../lib/instances";
 import { learnerKey, observe } from "../lib/localEvidence";
 import {
   firstView,
+  listeningChecks,
   recallSession,
   recallStats,
   recallKey,
@@ -97,6 +98,40 @@ it("keys by exact source and transcript timing, not title", async () => {
   expect(
     await recallKey(ep, { ...s, lines: [{ ...line, startMs: 51 }] }),
   ).not.toBe(key);
+});
+it("reads listening checks without recording a new view", async () => {
+  vi.stubGlobal("crypto", webcrypto);
+  const ep = { id: "original", lang: "ja" } as LibraryEpisode;
+  const key = await recallKey(ep, s);
+  expect(await listeningChecks(owner(), ep, s)).toEqual(new Map());
+  expect(localStorage.length).toBe(0);
+  const session = recallSession(owner(), key, firstView(s, true, 1), 1);
+  answer(session, null, 12);
+  answer(session, true, 13);
+  expect(await listeningChecks(owner(), ep, s)).toEqual(new Map());
+  const cache = JSON.stringify(["soak.recall.1", owner(), key]);
+  localStorage.setItem(cache, "{");
+  expect(await listeningChecks(owner(), ep, s)).toEqual(new Map());
+  expect(localStorage.getItem(cache)).toBe("{");
+  expect(api.postJson).not.toHaveBeenCalled();
+});
+it("rejects an account change during an offline listening lookup", async () => {
+  vi.stubGlobal("crypto", webcrypto);
+  const ep = { id: "original", lang: "ja" } as LibraryEpisode;
+  const session = recallSession(
+    owner(),
+    await recallKey(ep, s),
+    firstView(s, true, 1),
+    1,
+  );
+  answer(session, false, 12);
+  expect(await listeningChecks(owner(), ep, s)).toEqual(new Map([[0, false]]));
+  const changed = { ...s, lines: [{ ...line, startMs: 51 }] };
+  expect(await listeningChecks(owner(), ep, changed)).toEqual(new Map());
+  const lookup = listeningChecks(owner(), ep, s);
+  Object.assign(api, { token: "dev:b" });
+  await expect(lookup).rejects.toThrow("Account changed");
+  expect(await listeningChecks(owner(), ep, s)).toEqual(new Map());
 });
 it("adopts the remote first view without stale grades", async () => {
   const session = open(20);

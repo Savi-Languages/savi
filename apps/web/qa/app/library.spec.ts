@@ -566,6 +566,15 @@ async function downloadOfflineMix(
     if (info.project.use.hasTouch) await button("10 min").tap();
     else await button("10 min").press("Enter");
     await expect(button("10 min")).toHaveAttribute("aria-pressed", "true");
+    await button("Difficult").click();
+    await button("Build mix").click();
+    await expect(page.getByText(/No difficult lines fit/)).toBeVisible();
+    await expect(button("Play mix")).toHaveCount(0);
+    await button("Any material").click();
+    await expect(button("Any material")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
   }
   await button("Build mix").click();
   return { button, entry, calls, decoder };

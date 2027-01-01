@@ -98,6 +98,28 @@ it("matches original time and text, using condensed time to play", () => {
   };
   expect(candidates([duplicate], [mark], "ja").missing).toBe(1);
 });
+it("keeps ambiguous saves ambiguous after a material filter", () => {
+  const other = { ...copy, source: "b" };
+  const rows = candidates(
+    [copy, other],
+    [{ ...mark, episodeId: "x" }],
+    "ja",
+    (c) => c === copy,
+  );
+  expect(rows.all).toEqual([{ ...a, saved: false }]);
+  expect(rows.missing).toBe(1);
+  expect(plan(rows.all, 60000, 1).total).toBe(0);
+});
+it("ignores an unknown focus while retaining the cursor and duration", () => {
+  const mix = plan([a], 60000, 1);
+  const position = { index: 0, offset: 51 };
+  const request = { minutes: "1", share: "1" };
+  const raw = JSON.stringify({
+    mix: { ...mix, request: { ...request, focus: "other" } },
+    position,
+  });
+  expect(restoreMix(raw)).toEqual({ mix: { ...mix, request }, position });
+});
 it("does not duplicate one save across ambiguous downloads", () => {
   const other = { ...copy, source: "b" };
   for (const episodeId of ["x", "episode_1", "episode:1"]) {

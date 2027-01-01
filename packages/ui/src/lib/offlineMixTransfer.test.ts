@@ -97,6 +97,17 @@ it.each([2, 500])("moves %i clips and the exact cursor", async (count) => {
   expect(phone.ready[0].source).not.toBe(desktop.ready[0].source);
 });
 
+it("keeps listening results out of transferred cuts", async () => {
+  const { desktop, phone, value } = await fixture();
+  value.mix.request!.focus = "difficult";
+  const row = await packMix(value, desktop);
+  expect(row).not.toMatch(/focus|difficult/);
+  const next = await unpackMix(row, phone);
+  expect(next.mix.request).toEqual({ minutes: "10", share: "0.5" });
+  expect(next.mix.clips).toHaveLength(value.mix.clips.length);
+  expect(next.position).toEqual(value.position);
+});
+
 it("requires unambiguous authorized copies and identical bytes", async () => {
   const { desktop, phone, value } = await fixture();
   const row = await packMix(value, desktop);

@@ -3,6 +3,7 @@ import { useLibraryRevision } from "../lib/libraryRevision";
 import { mixListening } from "../lib/offlineMixListening";
 import MixScene from "./MixScene";
 import MixTransfer from "./MixTransfer";
+import { focusFilter } from "../lib/offlineMixFocus";
 import {
   createPlaybackAudio,
   disposePlaybackAudio,
@@ -23,6 +24,7 @@ import {
   verifyMixSource,
   plan,
   type Copy,
+  type Focus,
   type Mix,
   type MixRequest,
   type SavedMix,
@@ -32,6 +34,11 @@ import ReadingDialog from "./ReadingDialog";
 import "../coast/offline-mix.css";
 
 const zero = { index: 0, offset: 0 };
+const focusHelp = {
+  recent: "Recordings dated within the last seven days.",
+  difficult: "Lines you missed in your listening checks.",
+  familiar: "Lines you understood in your listening checks.",
+};
 function time(ms: number) {
   const seconds = Math.floor(ms / 1000);
   return Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
@@ -52,6 +59,9 @@ function MixDuration({ mix }: { mix: Mix }) {
       <h3>
         {time(total)} total · {time(saved)} saved
       </h3>
+      {request?.focus && (
+        <small>In this mix · {focusHelp[request.focus]}</small>
+      )}
       {target > total && (
         <small>
           {gap(target - total)} short of {time(target)}.{" "}
@@ -99,6 +109,9 @@ export default function OfflineMix({
   );
   const [share, portion] = useState<MixRequest["share"]>(
     mix.request?.share ?? "0",
+  );
+  const [focus, setFocus] = useState<Focus | "any">(
+    mix.request?.focus ?? "any",
   );
   const [error, fail] = useState("");
   const [unsaved, setUnsaved] = useState(false);
@@ -203,10 +216,21 @@ export default function OfflineMix({
             ).items;
       if (request.signal.aborted) return;
       checkMix(owner);
-      const { all, missing } = candidates(local.ready, rows, lang);
+      const include =
+        focus === "any"
+          ? undefined
+          : await focusFilter(local.ready, focus, request.signal);
+      if (request.signal.aborted) return;
+      checkMix(owner);
+      const { all, missing } = candidates(local.ready, rows, lang, include);
       const result = plan(all, Number(length) * 60000, Number(share), missing);
+      if (!result.total && focus !== "any") {
+        fail(`No ${focus} lines fit. Try Any material or All lines.`);
+        return;
+      }
       if (!result.total) throw Error();
       result.request = { minutes: length, share };
+      if (focus !== "any") result.request.focus = focus;
       finish(false);
       store({ mix: result, position: zero });
     } catch {
@@ -453,6 +477,7 @@ export default function OfflineMix({
         <ChoiceGroup
           kind="filter"
           label="Target length"
+          disabled={busy}
           value={length}
           onChange={minutes}
           options={mixMinutes.map((value) => ({
@@ -462,7 +487,24 @@ export default function OfflineMix({
         />
         <ChoiceGroup
           kind="filter"
+          label="Material"
+          disabled={busy}
+          value={focus}
+          onChange={setFocus}
+          options={[
+            { value: "any", label: "Any material" },
+            { value: "recent", label: "Recent" },
+            { value: "difficult", label: "Difficult" },
+            { value: "familiar", label: "Familiar" },
+          ]}
+        />
+        {focus !== "any" && focus !== mix.request?.focus && (
+          <small>{focusHelp[focus]}</small>
+        )}
+        <ChoiceGroup
+          kind="filter"
           label="Saved portion"
+          disabled={busy}
           value={share}
           onChange={portion}
           options={[
@@ -570,6 +612,7 @@ export default function OfflineMix({
               store(value);
               minutes(value.mix.request?.minutes ?? "5");
               portion(value.mix.request?.share ?? "0");
+              setFocus(value.mix.request?.focus ?? "any");
               finish(false);
               fail("");
             }}

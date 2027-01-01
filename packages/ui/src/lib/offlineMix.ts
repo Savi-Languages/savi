@@ -15,9 +15,13 @@ export type Clip = {
   saved: boolean;
 };
 export const mixMinutes = ["1", "5", "10", "15"] as const;
+export const mixFocus = ["recent", "difficult", "familiar"] as const;
+export type Focus = (typeof mixFocus)[number];
 export type MixRequest = {
   minutes: (typeof mixMinutes)[number];
   share: "0" | "0.5" | "1";
+  // Keep listening-check preferences local. Transfer only the selected cuts.
+  focus?: Focus;
 };
 export type Mix = {
   clips: Clip[];
@@ -76,6 +80,7 @@ export function candidates(
   downloads: Copy[],
   bookmarks: WatchReviewItem[],
   lang: string,
+  include?: (copy: Copy, cue: number) => boolean,
 ) {
   const all: Clip[] = [];
   const eligible = bookmarks.filter(
@@ -115,7 +120,7 @@ export function candidates(
   for (const copy of downloads) {
     const { sidecar, source } = copy;
     const saved = byRecording.get(copy);
-    for (const line of sidecar.lines) {
+    for (const [cue, line] of sidecar.lines.entries()) {
       const { startMs: start, endMs: end } = line;
       if (
         !Number.isSafeInteger(start) ||
@@ -126,7 +131,9 @@ export function candidates(
       )
         continue;
       const clip = { source, start, end, saved: false };
-      all.push(clip);
+      // Resolve saved-line identity against the whole library, even when a
+      // focus would otherwise hide one of several matching recordings.
+      if (!include || include(copy, cue)) all.push(clip);
       if (!saved) continue;
       const key = stamp(line.sourceStartMs, line.text);
       for (const item of saved.get(key) ?? []) {
@@ -252,6 +259,8 @@ export function restoreMix(raw: string | null): SavedMix | undefined {
       total - saved > target - quota
     )
       delete mix.request;
+    else if (request.focus !== undefined && !mixFocus.includes(request.focus))
+      delete request.focus;
     return { mix, position: clampCursor(mix, position) };
   } catch {
     return undefined;

@@ -1,5 +1,13 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { webcrypto } from "node:crypto";
+import {
+  firstView,
+  nextAttempt,
+  recallKey,
+  recallSession,
+} from "../lib/episodeRecall";
+import * as evidence from "../lib/localEvidence";
 import {
   act,
   cleanup,
@@ -227,6 +235,76 @@ it("saves a ten-minute target across restarts", async () => {
   open();
   expect(await screen.findByText(short)).toBeTruthy();
   expect(button("10 min").getAttribute("aria-pressed")).toBe("true");
+  expect(watchReviewRequest).not.toHaveBeenCalled();
+});
+
+it("restricts recent material to the last seven days", async () => {
+  const now = 1800000000000;
+  vi.spyOn(Date, "now").mockReturnValue(now);
+  const week = 7 * 86400000;
+  const ready = [now - week, now - week - 1, now + 1, null, NaN].map(
+    (createdAtMs, i) => ({
+      ...copy,
+      source: "recording-" + i,
+      ep: { ...copy.ep, createdAtMs },
+    }),
+  );
+  vi.mocked(copies).mockResolvedValue({ ready, failed: 0 });
+  open();
+  await screen.findByRole("slider");
+  fireEvent.click(button("Recent"));
+  fireEvent.click(button("Replace mix"));
+  await screen.findByText("0:06 total · 0:00 saved");
+  const saved = JSON.parse(localStorage.getItem(key)!);
+  expect(saved.mix.clips.map((c: { source: string }) => c.source)).toEqual([
+    "recording-0",
+    "recording-0",
+  ]);
+  expect(watchReviewRequest).not.toHaveBeenCalled();
+});
+
+it("uses answered listening checks and keeps the choice", async () => {
+  vi.stubGlobal("crypto", webcrypto);
+  const learner = vi.spyOn(evidence, "learnerKey").mockReturnValue("learner-a");
+  const id = await recallKey(copy.ep, copy.sidecar);
+  const review = recallSession(
+    "learner-a",
+    id,
+    firstView(copy.sidecar, true, 1, "ja"),
+    2,
+  );
+  // Missed first line, read it correctly, understood the second line.
+  for (const answer of [false, true, true]) {
+    review.append(nextAttempt(review.read())!.id, answer, 20);
+  }
+  const old = JSON.stringify(review.read());
+  const view = open();
+  await screen.findByRole("slider");
+  fireEvent.click(button("Difficult"));
+  fireEvent.click(button("Replace mix"));
+  await waitFor(() =>
+    expect(JSON.parse(localStorage.getItem(key)!).mix.request?.focus).toBe(
+      "difficult",
+    ),
+  );
+  expect(JSON.parse(localStorage.getItem(key)!).mix.clips).toEqual([clip]);
+  view.unmount();
+  open();
+  await screen.findByRole("slider");
+  expect(button("Difficult").getAttribute("aria-pressed")).toBe("true");
+  fireEvent.click(button("Familiar"));
+  fireEvent.click(button("Replace mix"));
+  await waitFor(() =>
+    expect(JSON.parse(localStorage.getItem(key)!).mix.clips).toEqual([next]),
+  );
+  expect(JSON.stringify(review.read())).toBe(old);
+  const saved = localStorage.getItem(key);
+  const count = localStorage.length;
+  learner.mockReturnValue("learner-b");
+  fireEvent.click(button("Replace mix"));
+  await screen.findByText(/No familiar lines/);
+  expect(localStorage.length).toBe(count);
+  expect(localStorage.getItem(key)).toBe(saved);
   expect(watchReviewRequest).not.toHaveBeenCalled();
 });
 
