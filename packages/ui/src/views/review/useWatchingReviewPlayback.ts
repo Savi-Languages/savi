@@ -2,6 +2,7 @@ import type { RefObject } from "react";
 import type { WatchingEpisodeSet } from "./useWatchingReviewSession";
 import { frontAudioEnabled } from "../../lib/reviewCard";
 import { episodeSpeech } from "./episodeSpeech";
+import { hasReviewTiming } from "../../lib/spotifySource";
 import { speak, speechAvailable, stopSpeaking } from "../../lib/speech";
 import {
   createPlaybackAudio,
@@ -40,6 +41,7 @@ export function useWatchingReviewPlayback({
   audioRevoke: RefObject<(() => void) | undefined>;
 }) {
   const wordActive = useRef(false);
+  const available = !!item && (hasReviewTiming(item) || speechAvailable());
   function playWord(text: string) {
     if (!item || !text.trim()) return;
     const version = ++playGeneration.current;
@@ -94,10 +96,11 @@ export function useWatchingReviewPlayback({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [item, session, audioState, revealed]);
+  }, [item, session, audioState, revealed, available]);
   async function play(restart = false, afterReveal = false) {
     if (
       !item ||
+      !available ||
       (!revealed &&
         !afterReveal &&
         item.learningKind !== "listening" &&
@@ -177,6 +180,7 @@ export function useWatchingReviewPlayback({
     setAudioMessage("");
     setAudioState("loading");
     try {
+      if (!hasReviewTiming(item)) return fallback();
       const clip = await reviewAudio(item);
       if (!alive.current || generation !== playGeneration.current) {
         clip?.revoke?.();
@@ -232,5 +236,5 @@ export function useWatchingReviewPlayback({
       fallback();
     }
   }
-  return { play, playWord, audioState, audioMessage, speaking };
+  return { play, playWord, audioState, audioMessage, speaking, available };
 }
