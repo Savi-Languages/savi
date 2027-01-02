@@ -1,21 +1,23 @@
 import type { RefObject } from "react";
 import type { WatchingEpisodeSet } from "./useWatchingReviewSession";
 import { frontAudioEnabled } from "../../lib/reviewCard";
+import { episodeSpeech } from "./episodeSpeech";
 import { speak, speechAvailable, stopSpeaking } from "../../lib/speech";
 import {
   createPlaybackAudio,
   disposePlaybackAudio,
 } from "../../lib/playbackElement";
-import { hasReviewTiming } from "../../lib/spotifySource";
-import { useLayoutEffect } from "react";
+import { useLayoutEffect, useRef } from "react";
 import { reviewAudio, type WatchReviewItem } from "../../lib/watchReview";
 export type WatchingAudioState = "idle" | "loading" | "playing" | "paused";
+export type EpisodeAudio = ReturnType<typeof useWatchingReviewPlayback>;
 
 export function useWatchingReviewPlayback({
   item,
   session,
   revealed,
   audioState,
+  audioMessage,
   speaking,
   playGeneration,
   setAudioState,
@@ -28,6 +30,7 @@ export function useWatchingReviewPlayback({
   session: WatchingEpisodeSet | null;
   revealed: boolean;
   audioState: WatchingAudioState;
+  audioMessage: string;
   speaking: RefObject<boolean>;
   playGeneration: RefObject<number>;
   setAudioState(state: WatchingAudioState): void;
@@ -36,6 +39,32 @@ export function useWatchingReviewPlayback({
   alive: RefObject<boolean>;
   audioRevoke: RefObject<(() => void) | undefined>;
 }) {
+  const wordActive = useRef(false);
+  function playWord(text: string) {
+    if (!item || !text.trim()) return;
+    const version = ++playGeneration.current;
+    disposePlaybackAudio(player.current);
+    player.current = null;
+    audioRevoke.current?.();
+    audioRevoke.current = undefined;
+    if (speaking.current) stopSpeaking();
+    speaking.current = true;
+    wordActive.current = true;
+    setAudioState("idle");
+    setAudioMessage("");
+    let started = false;
+    speak(text, item.lang, {
+      onStart() {
+        started = true;
+      },
+      onDone() {
+        if (!alive.current || version !== playGeneration.current) return;
+        speaking.current = false;
+        wordActive.current = false;
+        if (!started) setAudioMessage("Word pronunciation unavailable.");
+      },
+    });
+  }
   useLayoutEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (
@@ -73,7 +102,6 @@ export function useWatchingReviewPlayback({
         !afterReveal &&
         item.learningKind !== "listening" &&
         !frontAudioEnabled()) ||
-      (!hasReviewTiming(item) && !speechAvailable()) ||
       (audioState === "loading" && !restart)
     )
       return;
@@ -83,7 +111,9 @@ export function useWatchingReviewPlayback({
       stopSpeaking();
       setAudioState("idle");
       setAudioMessage("");
-      if (!restart) return;
+      const wasWord = wordActive.current;
+      wordActive.current = false;
+      if (!restart && !wasWord) return;
     }
     if (audioState === "playing" && !restart) {
       player.current?.pause();
@@ -103,15 +133,14 @@ export function useWatchingReviewPlayback({
       return;
     }
     const generation = ++playGeneration.current;
-    const fallback = () => {
+    const fallback = async () => {
       if (
         !alive.current ||
         generation !== playGeneration.current ||
         speaking.current
       )
         return;
-      const text = item.lineText.trim() || item.focus.trim();
-      if (!text || !speechAvailable()) {
+      if (!speechAvailable() || !(item.lineText.trim() || item.focus.trim())) {
         setAudioState("idle");
         setAudioMessage("This line has no saved audio or available voice.");
         return;
@@ -122,9 +151,12 @@ export function useWatchingReviewPlayback({
       player.current = null;
       audioRevoke.current?.();
       audioRevoke.current = undefined;
+      const spoken = await episodeSpeech(item);
+      if (!valid()) return;
       speaking.current = true;
+      wordActive.current = false;
       let started = false;
-      speak(text, item.lang, {
+      speak(spoken, item.lang, {
         onStart() {
           if (!valid()) return;
           started = true;
@@ -200,5 +232,5 @@ export function useWatchingReviewPlayback({
       fallback();
     }
   }
-  return play;
+  return { play, playWord, audioState, audioMessage, speaking };
 }

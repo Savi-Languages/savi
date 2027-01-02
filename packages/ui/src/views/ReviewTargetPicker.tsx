@@ -1,5 +1,6 @@
 import { studyProgress } from "../lib/studyProgress";
 import ReadingDialog from "./ReadingDialog";
+import Icon from "./Icon";
 import SubtitleContext from "./SubtitleContext";
 import LoadingLabel from "./LoadingLabel";
 import { useEffect, useId, useRef, useState } from "react";
@@ -209,7 +210,7 @@ export default function ReviewTargetPicker({
       >
         <span>Other words I don’t know</span>
 
-        <span aria-hidden="true">›</span>
+        <Icon name="chevronRight" size={18} />
       </button>
       {open && (
         <ReadingDialog

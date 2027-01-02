@@ -15,6 +15,7 @@ import ShowArtwork from "./ShowArtwork";
 import "../coast/grades.css";
 import LoadingLabel from "./LoadingLabel";
 import PageHeader from "./PageHeader";
+import Icon from "./Icon";
 import { CardDisplayOptions } from "./ReviewCardDetails";
 
 import { saveCardDisplay } from "../lib/reviewCard";
@@ -78,10 +79,7 @@ export default function WatchingReview({
     translation,
     reveal,
     knownPending,
-    audioState,
-    play,
-    speaking,
-    audioMessage,
+    audio,
     finishItem,
     addSelectedTargets,
   } = practice;
@@ -103,33 +101,33 @@ export default function WatchingReview({
         "px-3 py-6 sm:px-8 sm:py-8"
       }
     >
-      {(!session || item) && (
-        <PageHeader
-          artwork={
-            !session && show ? (
-              <span className="due-cover" data-coast-art="">
-                <ShowArtwork coast showKey={show} title={show} />
-              </span>
-            ) : undefined
-          }
-          title={session?.title ?? show ?? "Review by show"}
-          subtitle={
-            session && !session.title.startsWith(session.show + " ")
-              ? session.show
-              : undefined
-          }
-          backLabel={
-            session
-              ? "Back to episodes"
-              : show
-                ? "Back to shows"
-                : "Back to Review"
-          }
-          onBack={() =>
-            session ? setSession(null) : show ? setShow(undefined) : onBack()
-          }
-          backDisabled={busy}
-        />
+      {session && item ? (
+        <header className="study-header">
+          <button
+            aria-label="Back to episodes"
+            disabled={busy}
+            onClick={() => setSession(null)}
+          >
+            <Icon name="back" size={21} />
+          </button>
+          <h1 title={session.title}>{session.title}</h1>
+        </header>
+      ) : (
+        !session && (
+          <PageHeader
+            artwork={
+              show ? (
+                <span className="due-cover" data-coast-art="">
+                  <ShowArtwork coast showKey={show} title={show} />
+                </span>
+              ) : undefined
+            }
+            title={show ?? "Review by show"}
+            backLabel={show ? "Back to shows" : "Back to Review"}
+            onBack={() => (show ? setShow(undefined) : onBack())}
+            backDisabled={busy}
+          />
+        )
       )}
 
       {lastKnown && (
@@ -225,7 +223,7 @@ export default function WatchingReview({
               markingKnown={knownPending === item.id}
               rate={rate}
               answer={{ revealed, translation, reveal }}
-              audio={{ audioState, audioMessage, speaking, play }}
+              audio={audio}
               cardDisplay={cardDisplay}
               setCardDisplay={setCardDisplay}
               skip={() => {

@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
 import type { CardDisplay } from "../lib/reviewCard";
 import ReadingDialog from "./ReadingDialog";
+import "../coast/study-details.css";
 import CardPreferences from "./CardPreferences";
 import Icon from "./Icon";
 import { QuestionPanel, useQuestionThread } from "./ReaderQuestions";
@@ -17,6 +18,7 @@ export default function ReviewDetailsSheet({
   sentence,
   source,
   meaning,
+  pronunciation,
   children,
 }: {
   open: boolean;
@@ -30,6 +32,7 @@ export default function ReviewDetailsSheet({
   sentence: string;
   source: string;
   meaning: string;
+  pronunciation?: ReactNode;
   children: ReactNode;
 }) {
   const [options, showOptions] = useState(false);
@@ -80,7 +83,22 @@ export default function ReviewDetailsSheet({
           close={() => showOptions(false)}
         />
       )}
-      {children}
+      {episode ? (
+        <div className="study-notes">
+          {word && (
+            <div className="study-headword">
+              <h3 lang={lang}>{word}</h3>
+              {display.reading && reading && reading !== word && (
+                <span lang={lang}>{reading}</span>
+              )}
+              {pronunciation}
+            </div>
+          )}
+          {children}
+        </div>
+      ) : (
+        children
+      )}
     </ReadingDialog>
   );
 }

@@ -1,5 +1,6 @@
 /** Older dictionaries send JMdict enum names alongside human-readable tags. */
 export function partOfSpeechLabel(value: string): string {
+  if (value === "adj-i" || value === "IAdjective") return "い-adjective";
   if (["NoAdjective", "no adjective", "adj-no"].includes(value))
     return "noun used with の";
   if (value === "CommonNoun") return "noun";

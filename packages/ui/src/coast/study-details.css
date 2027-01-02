@@ -1,0 +1,128 @@
+.study-notes {
+  font:
+    400 16px/1.55 DM,
+    system-ui,
+    sans-serif;
+  color: var(--coast-ink);
+  overflow-wrap: anywhere;
+}
+.study-headword {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 13px;
+  margin: 4px 0 12px;
+}
+.study-headword h3 {
+  flex: 0 1 auto;
+  max-width: calc(100% - 60px);
+  min-width: 0;
+  font:
+    660 clamp(30px, 8.5vw, 42px)/1.3 "Yu Mincho",
+    serif;
+  text-wrap: balance;
+  margin: 0;
+}
+.study-headword span {
+  overflow-wrap: anywhere;
+  color: var(--coast-muted);
+  font-size: 17px;
+}
+dialog.coast-dialog .study-notes .study-headword button {
+  width: 46px;
+  height: 46px;
+  display: grid;
+  place-items: center;
+  margin-left: auto;
+  border-radius: 50%;
+  color: var(--coast-focus);
+  background: var(--coast-wash);
+}
+.study-notes .review-followup {
+  font-size: 15px;
+  line-height: 1.6;
+  color: var(--coast-ink);
+}
+.study-notes .review-followup .study-source {
+  margin: 19px 0 9px;
+  font-size: 14px;
+  font-weight: 590;
+  color: var(--coast-muted);
+}
+.study-notes .review-followup > p {
+  font-size: 17px;
+}
+.study-notes [data-card-section] {
+  margin-top: 20px;
+  line-height: 1.58;
+}
+.study-notes .review-followup [data-card-section] h3,
+dialog.coast-dialog .study-notes .coast-card-content [data-card-section] h3 {
+  margin: 0 0 6px;
+  font-size: 16px;
+  font-weight: 650;
+  color: var(--coast-ink);
+}
+.study-notes .review-sense {
+  padding: 3px 0 3px 10px;
+}
+.study-notes .review-sense[aria-current] {
+  font-size: 18px;
+}
+.study-notes .review-senses:has(li + li) .review-sense[aria-current] {
+  padding-left: 10px;
+  border-left: 3px solid var(--coast-focus);
+}
+.study-notes .coast-card-content .review-context-line {
+  font-size: 18px;
+  line-height: 1.75;
+  color: var(--coast-ink);
+}
+.study-notes .review-context-surface {
+  color: var(--coast-focus);
+  background: var(--coast-wash);
+  border-radius: 6px;
+}
+.study-notes [aria-label="Sentence meaning"] {
+  margin-top: -4px;
+  font-size: 15px;
+}
+.study-notes .coast-card-content > div:has([data-card-section]) {
+  padding-top: 0;
+  border-color: var(--coast-line);
+}
+.study-notes .episode-detail-content > .space-y-4 {
+  border-top: 1px solid var(--coast-line);
+  margin-top: 20px;
+  padding-top: 16px;
+}
+.study-notes .episode-detail-content .study-source {
+  margin: 10px 0 0;
+  font-size: 14px;
+  font-weight: 520;
+  line-height: 1.5;
+}
+.study-notes .episode-detail-content .decision-context {
+  margin-block: 10px 18px;
+}
+.study-notes .episode-detail-content [data-card-section="meaning"] {
+  margin-top: 14px;
+}
+.study-notes .episode-detail-content .coast-kanji-grid {
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.reading-dialog-body:has(> .study-notes) {
+  position: relative;
+  scroll-padding-block: 18px;
+}
+.reading-dialog-body:has(> .study-notes)::after {
+  content: "";
+  position: sticky;
+  bottom: -20px;
+  display: block;
+  height: 16px;
+  margin: 0 -10px -16px;
+  pointer-events: none;
+  background: linear-gradient(transparent, var(--coast-canvas));
+}

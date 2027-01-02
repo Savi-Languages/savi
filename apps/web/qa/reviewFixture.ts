@@ -6,7 +6,10 @@ export async function createReviewQaFixture() {
     new URLSearchParams(location.search).get("surface") === "spotify";
   const continuousQa =
     new URLSearchParams(location.search).get("surface") === "continuous-audio";
-  const line = "弁護士の信用と秩序を\n著しく低下させたんだぞ";
+  const winterCard = new URLSearchParams(location.search).has("winterCard");
+  const line = winterCard
+    ? "冬の朝は寒いので、少し辛いです。"
+    : "弁護士の信用と秩序を\n著しく低下させたんだぞ";
   const playerSentence = "弁護士の信用と秩序を著しく低下させたんだぞ。";
   const playerTranslation =
     "You significantly undermined the trust and order of the legal profession.";
@@ -105,6 +108,18 @@ export async function createReviewQaFixture() {
   const largeShelf = new URLSearchParams(location.search).has("largeShelf");
   const coastReview = new URLSearchParams(location.search).has("coastReview");
   const coastMirror = new URLSearchParams(location.search).has("coastMirror");
+  if (winterCard) {
+    items = [
+      {
+        ...base,
+        focus: "寒い",
+        meaning: "cold (e.g. weather)",
+        show: "海辺の手紙",
+        episodeTitle: "【日本語リスニング】海辺の小さな町で過ごす冬の朝",
+        context: [],
+      },
+    ];
+  }
   const fixtureCardCount = coastReview ? 15 : 30;
   if (coastReview) {
     items = Array.from({ length: fixtureCardCount }, (_, i) => {
@@ -329,6 +344,7 @@ long English text wrapping inside a narrow review card.</p></div></div>`;
   );
   return {
     largeShelf,
+    winterCard,
     identity,
     line,
     continuousEpisodes,
