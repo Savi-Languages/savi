@@ -1,6 +1,5 @@
 import { StudyShore } from "./StudyShore";
 import { frontAudioEnabled } from "../../lib/reviewCard";
-import { speechAvailable } from "../../lib/speech";
 import EpisodeAnswer from "./EpisodeAnswer";
 import { formatDuration } from "../../lib/format";
 import LoadingLabel from "../LoadingLabel";
@@ -110,7 +109,7 @@ export function WatchingReviewCard({
         {(revealed ||
           item.learningKind === "listening" ||
           frontAudioEnabled()) &&
-          (hasReviewTiming(item) || speechAvailable()) && (
+          audio.available && (
             <div className="due-audio grid gap-2">
               {hasReviewTiming(item) && (
                 <p className="text-sm text-muted tabular-nums">

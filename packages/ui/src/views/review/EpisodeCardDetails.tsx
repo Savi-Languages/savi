@@ -75,7 +75,7 @@ export function EpisodeCardDetails({
               focus={item.focus}
               translation={translation}
               audio={
-                audio && (
+                audio?.available === true && (
                   <button
                     type="button"
                     disabled={loading}
