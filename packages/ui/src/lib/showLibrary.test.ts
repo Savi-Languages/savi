@@ -4,6 +4,7 @@ import {
   needsDesktopForRelisten,
   singleEpisodeId,
 } from "./showLibrary";
+import { filterShows, librarySearchKey } from "./librarySearch";
 import type { LibraryEpisode } from "./driveLibrary";
 
 function ep(over: Partial<LibraryEpisode> & { id: string }): LibraryEpisode {
@@ -20,6 +21,16 @@ function ep(over: Partial<LibraryEpisode> & { id: string }): LibraryEpisode {
 }
 
 describe("buildShowLibrary", () => {
+  it("finds a standalone capture by its displayed episode number", () => {
+    const capture = ep({ id: "flat-4", title: "S02E04" });
+    const library = [capture, ep({ id: "Other/S01E01" })];
+    const { shows } = buildShowLibrary(library);
+    for (const word of ["S02E04", "Season 2", "Episode ４"]) {
+      const hits = filterShows(shows, library, librarySearchKey(word));
+      expect(hits.map((item) => item.cover.id)).toEqual([capture.id]);
+    }
+  });
+
   it("groups legacy episode filenames and preserves ambiguous titles", () => {
     const first = ep({ id: "flat-1", title: "Spider-Man-S01E01-Netflix-ja" });
     const fourth = ep({

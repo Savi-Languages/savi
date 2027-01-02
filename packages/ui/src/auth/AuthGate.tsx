@@ -1,3 +1,4 @@
+import EntryFrame from "./EntryFrame";
 import AuthMessage from "./AuthMessage";
 import AccountRecovery from "./AccountRecovery";
 import {
@@ -25,7 +26,7 @@ import { languageChoice, loadAppLang, resetAppLang } from "../lib/appLang";
 import { api, drive, positions } from "../lib/instances";
 import { resetRoute, setRouteSalt } from "../lib/navigation";
 import { useSession } from "./useSession";
-import LoadingLabel from "../views/LoadingLabel";
+import { LaunchScreen } from "../views/LoadingLabel";
 import ConsentScreen from "./ConsentScreen";
 import LoginForm from "./LoginForm";
 
@@ -223,11 +224,7 @@ export default function AuthGate({
     (session && (!token || configuredAccount !== session.user.id)) ||
     (session && preferences === "loading")
   ) {
-    return (
-      <AuthMessage role="status">
-        <LoadingLabel>Loading…</LoadingLabel>
-      </AuthMessage>
-    );
+    return <LaunchScreen />;
   }
   if (signInPaused) {
     return <AuthMessage role="status">Stopping desktop sync…</AuthMessage>;
@@ -237,10 +234,11 @@ export default function AuthGate({
   // sign-out must not let a token refresh restart desktop uploads.
   if (exit?.account === account) {
     return (
-      <div className="auth">
-        <section className="auth-card">
+      <EntryFrame>
+        <section className="auth-card entry-result">
           {exit.failed ? (
             <>
+              <h1>Still signed in</h1>
               <p role="alert">
                 Sign out could not finish. Check your connection and try again.
               </p>
@@ -257,14 +255,14 @@ export default function AuthGate({
             </p>
           )}
         </section>
-      </div>
+      </EntryFrame>
     );
   }
   if (consent.status === "error" || (preferences === "error" && !admitted)) {
     return (
-      <div className="auth">
+      <EntryFrame>
         <section
-          className="auth-card"
+          className="auth-card entry-result"
           aria-labelledby="settings-recovery-title"
           aria-busy={retrying}
         >
@@ -297,7 +295,7 @@ export default function AuthGate({
             Sign out
           </button>
         </section>
-      </div>
+      </EntryFrame>
     );
   }
   // Consent is loaded by the effect above, which runs AFTER the first render —
@@ -305,11 +303,7 @@ export default function AuthGate({
   // Showing the loading state through it is what stops the disclosure flashing
   // at somebody who accepted long ago on another device.
   if (consent.status === "unknown") {
-    return (
-      <AuthMessage role="status">
-        <LoadingLabel>Loading…</LoadingLabel>
-      </AuthMessage>
-    );
+    return <LaunchScreen />;
   }
   if (consent.status === "needed") {
     return <ConsentScreen onDecline={() => void signOut()} />;

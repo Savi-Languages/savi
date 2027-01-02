@@ -9,6 +9,7 @@ function outsidePanel(dialog: HTMLDialogElement, x: number, y: number) {
 }
 export default function ReadingDialog({
   title,
+  surface,
   heading,
   tools,
   onClose,
@@ -20,6 +21,15 @@ export default function ReadingDialog({
   dismissOnBackdrop = true,
 }: {
   title: string;
+  surface?:
+    | "tools"
+    | "player"
+    | "preferences"
+    | "search"
+    | "word"
+    | "sentence"
+    | "selection"
+    | "discussion";
   heading?: string;
   tools?: ReactNode;
   onClose: () => void;
@@ -47,7 +57,12 @@ export default function ReadingDialog({
   }, []);
   useEffect(() => {
     const el = ref.current;
-    const previous = document.activeElement as HTMLElement | null;
+    // A mixed review card lives inside Coast Studio's shadow root.
+    // The host alone cannot restore keyboard focus to the action inside.
+    let previous = document.activeElement;
+    while (previous?.shadowRoot?.activeElement) {
+      previous = previous.shadowRoot.activeElement;
+    }
     if (!el || !active) return;
     if (!el.open) {
       if (el.showModal) el.showModal();
@@ -58,12 +73,15 @@ export default function ReadingDialog({
       openDialogs.delete(el);
       if (el.close) el.close();
       else el.removeAttribute("open");
-      previous?.focus({ preventScroll: true });
+      if (previous instanceof HTMLElement && previous.isConnected) {
+        previous.focus({ preventScroll: true });
+      }
     };
   }, [active]);
   return (
     <dialog
       ref={ref}
+      data-reader={surface}
       data-page={fullPage || undefined}
       data-coast-sheet={!fullPage || undefined}
       className={

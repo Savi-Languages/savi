@@ -51,39 +51,47 @@ dialog.coast-dialog[open] .coast-type small {
   color: var(--coast-night-text);
 }
 .type-sample[data-face="serif"],
-.reading-reader[data-face="serif"] .reading-passage > p {
+.reading-reader[data-face="serif"]
+  :is(.reading-passage, .coast-listen-copy)
+  > p {
   font-family: "Hiragino Mincho ProN", "Yu Mincho", "Noto Serif CJK JP", serif;
 }
 .type-sample[data-face="sans"],
-.reading-reader[data-face="sans"] .reading-passage > p {
+.reading-reader[data-face="sans"]
+  :is(.reading-passage, .coast-listen-copy)
+  > p {
   font-family: DM, "Yu Gothic", "Meiryo", sans-serif;
 }
 .type-sample[data-spacing="compact"],
-.reading-reader[data-spacing="compact"] .reading-passage > p {
+.reading-reader[data-spacing="compact"]
+  :is(.reading-passage, .coast-listen-copy)
+  > p {
   line-height: 1.7;
 }
 .type-sample[data-spacing="wide"],
-.reading-reader[data-spacing="wide"] .reading-passage > p {
+.reading-reader[data-spacing="wide"]
+  :is(.reading-passage, .coast-listen-copy)
+  > p {
   line-height: 2.5;
 }
-.type-sample[data-size="16"] {
+:is(.type-sample, .coast-listen-copy > p)[data-size="16"] {
   font-size: 16px;
 }
-.type-sample[data-size="18"] {
+:is(.type-sample, .coast-listen-copy > p)[data-size="18"] {
   font-size: 18px;
 }
-.type-sample[data-size="20"] {
+:is(.type-sample, .coast-listen-copy > p)[data-size="20"] {
   font-size: 20px;
 }
-.type-sample[data-size="22"] {
+:is(.type-sample, .coast-listen-copy > p)[data-size="22"] {
   font-size: 22px;
 }
-.type-sample[data-size="24"] {
+:is(.type-sample, .coast-listen-copy > p)[data-size="24"] {
   font-size: 24px;
 }
-.type-sample[data-size="26"] {
+:is(.type-sample, .coast-listen-copy > p)[data-size="26"] {
   font-size: 26px;
 }
-.type-sample[data-size="28"] {
+:is(.type-sample, .coast-listen-copy > p)[data-size="28"] {
   font-size: 28px;
 }

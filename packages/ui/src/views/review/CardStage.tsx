@@ -18,6 +18,7 @@ import {
   type SessionState,
 } from "../../lib/reviewSession";
 import type { ResolvedLine } from "../../lib/encounterLine";
+import { StudyShore } from "./StudyShore";
 import { EncounterLine, ReplayButton } from "./EncounterLine";
 import { useCardStudyDetails } from "./useCardStudyDetails";
 import type { Presented } from "./reviewSession";
@@ -204,7 +205,7 @@ export function CardStage({
           front={
             session.flipped ? undefined : (
               <div className="questionBody moveTarget">
-                <div className="questionFace">
+                <div className="questionFace study-prompt">
                   <span className="eyebrow">
                     {comprehension
                       ? "What does this mean?"
@@ -276,6 +277,7 @@ export function CardStage({
                       failed={failedLine === line.text}
                     />
                   )}
+                  <StudyShore />
                 </div>
               </div>
             )
@@ -365,6 +367,7 @@ export function CardStage({
           lang={lang}
           word={card.lemma}
           reading={rich?.reading}
+          pronunciation={replay}
           source={line?.episode.title ?? ""}
           sentence={line?.text ?? ""}
           meaning={
@@ -374,15 +377,6 @@ export function CardStage({
           }
         >
           <div className="review-card coast-card-content">
-            {targetVisible && (
-              <>
-                <div className="review-front-word">
-                  <h2 lang={lang}>{card.lemma}</h2>
-                  {replay}
-                </div>
-                {context}
-              </>
-            )}
             {(session.flipped || !comprehension) && (
               <ul aria-label="Meanings" className="review-senses">
                 {card.senses.map((sense, index) => {
@@ -416,6 +410,7 @@ export function CardStage({
                 })}
               </ul>
             )}
+            {targetVisible && context}
             {session.flipped && line && (
               <ReviewLineMeaning
                 key={line.text}
@@ -427,7 +422,11 @@ export function CardStage({
             {item && (
               <ReviewCardDetails
                 insideSheet
-                display={{ ...display, screenshot: false }}
+                headingReading={rich?.reading}
+                display={{
+                  ...display,
+                  screenshot: false,
+                }}
                 item={item}
               />
             )}

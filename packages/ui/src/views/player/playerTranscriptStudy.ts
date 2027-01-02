@@ -51,7 +51,7 @@ export function usePlayerStudyState({
 
   const [definition, setDefinition] = useState<{
     line: SidecarLine;
-    token: ReadingToken;
+    token?: ReadingToken;
     tokens: ReadingToken[];
     studyGroup?: EpisodeStudyGroup;
   } | null>(null);
@@ -180,7 +180,7 @@ export function usePlayerStudyActions({
     [sidecar, dialogue],
   );
   const openDefinition = useCallback(
-    (line: SidecarLine, tokens: AnnotatedToken[], token: ReadingToken) => {
+    (line: SidecarLine, tokens: AnnotatedToken[], token?: ReadingToken) => {
       const audio = audioRef.current;
       if (audio && annotated.has(line.index)) {
         subtitleBoundaryRef.current.armForDefinition(audio, line.endMs);
@@ -190,6 +190,7 @@ export function usePlayerStudyActions({
         candidate.lines.includes(line),
       );
       if (
+        token &&
         sidecar &&
         group &&
         group.lines.length > 1 &&

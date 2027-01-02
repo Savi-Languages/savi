@@ -1,3 +1,4 @@
+import "../coast/add.css";
 import { SheetAction } from "./SheetAction";
 import {
   createContext,
@@ -55,13 +56,15 @@ export default function AddToSoak(props: ComponentProps<typeof ReadingImport>) {
   return (
     <ReadingDialog title="Add to Soak" onClose={onClose}>
       <div className="coast-add">
-        <h3>Reading</h3>
-        {row("book", "Add a book", "Text, PDF, audiobook or subtitles", () =>
-          open("book"),
-        )}
-        {row("copies", "Paste text", "Turn a passage into a reading", () =>
-          open("paste"),
-        )}
+        <div className="add-reading">
+          {row("book", "Add a book", "Files and audiobooks", () =>
+            open("book"),
+          )}
+          {row("copies", "Paste text", "From your clipboard", () =>
+            open("paste"),
+          )}
+        </div>
+        <h3>Audio and video</h3>
         {row(
           "captions",
           "Choose a show",
@@ -71,7 +74,6 @@ export default function AddToSoak(props: ComponentProps<typeof ReadingImport>) {
             navigate({ page: "relisten" });
           },
         )}
-        <h3>Listening</h3>
         {capture &&
           row(
             "waveform",

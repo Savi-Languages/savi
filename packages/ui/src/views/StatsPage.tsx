@@ -1,5 +1,5 @@
 import { languageLabel } from "./languageLabel";
-import { BrowseWords } from "./WordProgress";
+import "../coast/stats-scene.css";
 import SavedPassages from "./SavedPassages";
 import CoastPage from "./CoastPage";
 import { TimeStats } from "./studio/TimeStats";
@@ -35,7 +35,7 @@ export default function StatsPage({ tab, browse, bucket }: Props) {
           aria-label="Back to word stats"
           onClick={goBack}
         >
-          <Icon name="back" size={18} />
+          <Icon name="back" size={18} /> Vocabulary
         </button>
         <h1>All words</h1>
         <WordList key={bucket} initialBucket={bucket} />
@@ -49,10 +49,6 @@ export default function StatsPage({ tab, browse, bucket }: Props) {
         <div className="stats-content">
           {tab === "words" && (
             <section className="coast-progress">
-              <div className="progress-heading">
-                <span>Word progress</span>
-                <BrowseWords />
-              </div>
               <CoverageBands coast />
             </section>
           )}
@@ -61,6 +57,7 @@ export default function StatsPage({ tab, browse, bucket }: Props) {
       }
     >
       <TimeStats
+        live
         active={tab}
         data={{
           language,

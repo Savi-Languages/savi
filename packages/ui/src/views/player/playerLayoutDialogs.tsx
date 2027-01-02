@@ -275,8 +275,8 @@ export function createStudyDialogs({
         scope={studyRepository.scope}
         loadTrack={loadStudyTrack}
         preferences={studyPreferences.preferences}
-        playClip={(startMs, endMs) =>
-          playSentencePreview({ ...definition.line, startMs, endMs })
+        playClip={(startMs, endMs, kind) =>
+          playSentencePreview({ ...definition.line, startMs, endMs }, kind)
         }
         onClose={closeDefinition}
         onPreferences={studyPreferences.update}

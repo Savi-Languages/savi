@@ -1,8 +1,9 @@
 import { resumePositionMs } from "../../lib/playbackPosition";
 import { transcriptGroupText } from "../../lib/transcriptGrouping";
 import EpisodeTranscriptRow from "../EpisodeTranscriptRow";
+import EpisodeTranscriptText from "../EpisodeTranscriptText";
 import LegacyPositionRecovery from "../LegacyPositionRecovery";
-import { ReaderHeading, ReaderPaper } from "../ReadListenPage";
+import { ListeningLine, ReaderHeading, ReaderPaper } from "../ReadListenPage";
 import type { useCheckpointState } from "./playerCheckpoints";
 import type { usePlayerElement } from "./playerElementState";
 import type { usePlayerTimeState } from "./playerPosition";
@@ -97,7 +98,34 @@ export function createPlayerTranscriptPaper({
   const { localWords } = studyState;
   const { translationTarget, translations, ensureTranslation } = translation;
 
-  const renderTranscriptPaper = () => {
+  // Reuse the transcript tokens, including locally annotated vocabulary.
+  // Keep plain captions actionable when the episode has no word data.
+  const listeningWords = () => {
+    const line = selectedCue ?? sidecar?.lines[0];
+    if (!line || preview) return null;
+    const local = localWords.get(line.index);
+    const tokens = local ?? displayAnnotations.get(line.index);
+    return (
+      <ListeningLine onStudy={() => openDefinition(line, tokens ?? [])}>
+        <p lang={sourceLang ?? "und"}>
+          {tokens?.length ? (
+            <EpisodeTranscriptText
+              line={line}
+              tokens={tokens}
+              wordColor={wordColor && !local}
+              furigana={furigana}
+              targetLemmas={targetLemmas}
+              onWord={openDefinition}
+            />
+          ) : (
+            line.text
+          )}
+        </p>
+      </ListeningLine>
+    );
+  };
+
+  const renderTranscriptPaper = (artwork?: string | null) => {
     const title = {
       title: titleForView ?? "",
       subtitle: showLabelForView,
@@ -117,7 +145,10 @@ export function createPlayerTranscriptPaper({
           onTouchMove={markUserScroll}
           onWheel={markUserScroll}
         >
-          <ReaderHeading {...title} />
+          <ReaderHeading
+            {...title}
+            cover={{ url: artwork, title: episode.title ?? "" }}
+          />
           {!preview && (
             <LegacyPositionRecovery
               key={episode.id}
@@ -172,5 +203,5 @@ export function createPlayerTranscriptPaper({
       )
     );
   };
-  return { renderTranscriptPaper };
+  return { renderTranscriptPaper, listeningWords };
 }

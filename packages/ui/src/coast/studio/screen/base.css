@@ -188,18 +188,15 @@ output {
   color: var(--coast-studio-muted);
 }
 .brand {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  padding: 0;
   gap: 7px;
   color: var(--coast-studio-ink);
   font: 745 25px/1 var(--sans);
   letter-spacing: -0.059em;
   min-height: 44px;
-}
-.brand svg {
-  color: var(--coast-studio-bright);
-}
-.brand .mark path {
-  transform-origin: center center;
-  transform-box: fill-box;
 }
 .ib {
   width: 42px;

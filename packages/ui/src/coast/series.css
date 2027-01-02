@@ -1,0 +1,244 @@
+.library-episodes:has(.coast-series) {
+  max-width: 758px;
+  margin: auto;
+  padding: 0 clamp(17px, 5.4vw, 32px) 38px;
+  font-family: DM, system-ui, sans-serif;
+  color: var(--coast-ink);
+}
+.coast-series {
+  min-width: 0;
+  padding-bottom: 9px;
+}
+.coast-series > button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 0 9px;
+  margin: 3px 0 9px -10px;
+  font-size: 15px;
+  font-weight: 580;
+  color: var(--coast-muted);
+  border-radius: 24px;
+}
+.coast-series > .library-language {
+  display: block;
+  margin: 10px 0 0 auto;
+  width: fit-content;
+  max-width: 100%;
+  padding: 0 14px;
+  border-radius: 24px;
+  font-size: 14px;
+  color: var(--coast-ink);
+  background: var(--coast-soft);
+}
+.series-banner {
+  position: relative;
+  display: grid;
+  align-items: end;
+  isolation: isolate;
+}
+.series-banner:has(.show-art) {
+  min-height: clamp(216px, 60vw, 290px);
+  border-radius: clamp(20px, 5.6vw, 27px);
+  padding-top: clamp(108px, 32vw, 174px);
+  overflow: hidden;
+  background: var(--coast-scrim-ink);
+}
+.series-banner > .show-art {
+  display: block;
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  width: 100%;
+  border-radius: 0;
+  aspect-ratio: auto;
+  z-index: -2;
+}
+.series-banner .show-art .home-jacket .coast-cover-placeholder {
+  font-size: clamp(19px, 6cqw, 30px);
+  line-height: 1.14;
+  font-family: "Yu Mincho", serif;
+}
+.series-banner .show-art > img {
+  object-fit: cover;
+}
+.series-caption {
+  position: relative;
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.show-art + .series-caption {
+  padding: 15px clamp(19px, 5.5vw, 28px) 22px;
+  color: var(--coast-on-art);
+}
+.show-art + .series-caption::before {
+  content: "";
+  inset: -75px 0 0;
+  position: absolute;
+  z-index: -1;
+  background: linear-gradient(
+    transparent,
+    color-mix(in srgb, var(--coast-scrim-ink) 23%, transparent) 28px,
+    color-mix(in srgb, var(--coast-scrim-ink) 84%, transparent) 88px,
+    var(--coast-scrim-ink)
+  );
+}
+.series-caption h1 {
+  font-size: clamp(26px, 7vw, 34px);
+  font-weight: 690;
+  letter-spacing: -0.035em;
+  line-height: 1.22;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+  color: inherit;
+}
+.series-caption h1:lang(ja) {
+  font-family: DM, "Yu Mincho", "Hiragino Mincho ProN", serif;
+  line-height: 1.35;
+  letter-spacing: -0.02em;
+}
+.series-caption > span {
+  font-size: 14px;
+  line-height: 1.45;
+  font-weight: 530;
+  color: var(--coast-muted);
+}
+.show-art + .series-caption > span {
+  color: var(--coast-night-text);
+}
+.library-episodes .episode-card.coast-episode {
+  grid-template-columns: minmax(0, 1fr) 48px;
+  gap: 6px;
+  padding: 15px 0;
+  border-color: var(--coast-line);
+}
+.coast-episode > .episode-summary {
+  display: flex;
+  align-items: center;
+  gap: 15px;
+  min-width: 0;
+  text-align: start;
+  border-radius: 14px;
+  font-family: DM, system-ui, sans-serif;
+  background: transparent;
+}
+.episode-symbol,
+.episode-thumb {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  color: var(--coast-muted);
+  background: var(--coast-soft);
+}
+.episode-thumb {
+  width: clamp(64px, 20vw, 92px);
+  height: auto;
+  border-radius: 11px;
+  overflow: hidden;
+}
+.episode-symbol[data-state="started"] {
+  background: var(--coast-wash);
+  color: var(--coast-focus);
+}
+.episode-symbol[data-state="done"] {
+  color: var(--coast-success);
+}
+.coast-episode .episode-copy {
+  min-width: 0;
+  flex: 1;
+}
+.coast-episode .episode-title {
+  display: block;
+  font-size: 17px;
+  line-height: 1.4;
+  letter-spacing: -0.02em;
+  font-weight: 650;
+  color: var(--coast-ink);
+  overflow-wrap: anywhere;
+}
+.coast-episode .episode-meta {
+  display: block;
+  margin-top: 4px;
+  line-height: 1.45;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  color: var(--coast-muted);
+  overflow-wrap: anywhere;
+}
+.coast-episode .episode-read small {
+  display: block;
+  margin-top: 3px;
+  color: var(--coast-focus);
+  font-size: 13px;
+  font-weight: 570;
+}
+.coast-episode .coast-overflow {
+  width: 48px;
+  height: 48px;
+  display: grid;
+  place-items: center;
+  color: var(--coast-muted);
+  font-size: 23px;
+  justify-self: end;
+  border-radius: 50%;
+}
+@media (hover: hover) {
+  .library-episodes .coast-episode .episode-read:hover {
+    box-shadow: none;
+  }
+  .coast-episode .episode-read:hover .episode-title,
+  .coast-series > button:hover {
+    color: var(--coast-focus);
+  }
+  .coast-episode .coast-overflow:hover {
+    background: var(--coast-soft);
+  }
+}
+@media (max-width: 360px) {
+  .coast-episode > .episode-summary {
+    gap: 11px;
+  }
+  .episode-symbol {
+    width: 40px;
+    height: 40px;
+  }
+}
+@media (min-width: 60rem) {
+  .library-episodes:has(> .coast-series):has(> .episode-list) {
+    display: grid;
+    max-width: 1250px;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr);
+    column-gap: 5.2%;
+    align-items: start;
+    padding: 34px 4.6% 48px;
+  }
+  .library-episodes:has(> .episode-list) > .coast-series {
+    grid-column: 1;
+    grid-row: 1 / span 3;
+    position: relative;
+  }
+  .library-episodes:has(> .episode-list) > .coast-series > button {
+    position: absolute;
+    top: -96px;
+    margin-block: 0;
+  }
+  .coast-series .series-banner:has(.show-art) {
+    min-height: clamp(270px, 25vw, 380px);
+    padding-top: 145px;
+  }
+  .library-episodes:has(> .coast-series) > .episode-list {
+    grid-column: 2;
+    min-width: 0;
+  }
+  .library-episodes .episode-card.coast-episode {
+    padding-block: 19px;
+  }
+  .library-episodes .episode-list > .coast-episode:first-child {
+    padding-top: 2px;
+  }
+}

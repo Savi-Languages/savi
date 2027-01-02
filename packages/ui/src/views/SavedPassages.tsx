@@ -1,3 +1,4 @@
+import Icon from "./Icon";
 import Picker from "./Picker";
 import LoadMore from "./LoadMore";
 import LoadingLabel from "./LoadingLabel";
@@ -37,7 +38,13 @@ function Passages({ query }: { query: string }) {
   return (
     <section className="coast-saved" aria-label="Saved passages">
       <h2>Saved passages</h2>
-      {!saved.length && <p>Save a passage in the reader to find it here.</p>}
+      {!saved.length && (
+        <p>
+          {query
+            ? "No matching titles."
+            : "Save a passage in the reader to find it here."}
+        </p>
+      )}
       {saved.map((book) => {
         const count = book.progress.bookmarks.length;
         return (
@@ -46,6 +53,9 @@ function Passages({ query }: { query: string }) {
             type="button"
             onClick={() => navigate({ page: "reading", bookId: book.id })}
           >
+            <span className="saved-mark">
+              <Icon name="book" size={19} />
+            </span>
             <strong lang={book.lang}>{book.title}</strong>
             <span>
               {count} {count === 1 ? "saved passage" : "saved passages"}
@@ -53,12 +63,6 @@ function Passages({ query }: { query: string }) {
           </button>
         );
       })}
-      <button
-        type="button"
-        onClick={() => navigate({ page: "review", section: "episodes" })}
-      >
-        Review saved words by episode
-      </button>
     </section>
   );
 }
@@ -95,6 +99,16 @@ function SavedLibrary({ lang }: { lang: string }) {
   );
   return (
     <section className="saved-library" data-coast-studio="">
+      <label>
+        <Glyph name="Search" />
+        <input
+          aria-label="Search words or titles"
+          placeholder="Search words or titles"
+          type="search"
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+        />
+      </label>
       <div role="group" aria-label="Saved items">
         {sections.map((t) => (
           <button
@@ -110,16 +124,6 @@ function SavedLibrary({ lang }: { lang: string }) {
           </button>
         ))}
       </div>
-      <label>
-        <Glyph name="Search" />
-        <input
-          aria-label="Search words or titles"
-          placeholder="Search words or titles"
-          type="search"
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-        />
-      </label>
       {tab === "Passages" && <Passages query={query} />}
       {failed ? (
         <p role="alert">
@@ -135,7 +139,8 @@ function SavedLibrary({ lang }: { lang: string }) {
           {tab !== "Passages" && (
             <div className="saved-count">
               <span>
-                {rows.length} {tab.toLowerCase()}
+                {rows.length.toLocaleString()}{" "}
+                {(rows.length === 1 ? tab.slice(0, -1) : tab).toLowerCase()}
               </span>
               <Picker
                 label="Saved status"
@@ -156,23 +161,38 @@ function SavedLibrary({ lang }: { lang: string }) {
                 : "Save a word or a line while reading or listening."}
             </p>
           )}
+          {tab === "Passages" && rows.length > 0 && (
+            <h2 className="saved-lines">Saved lines</h2>
+          )}
           {rows.slice(0, limit).map((item) => (
             <button
               key={item.id}
               className="saved-entry"
+              data-kind={tab}
               onClick={() => setSelected(item)}
             >
               <span>
                 <strong lang={lang}>{item.focus || item.lineText}</strong>
                 <small>{item.meaning || item.episodeTitle}</small>
               </span>
-              <Glyph name="Bookmark" />
+              <span className="saved-mark">
+                <Glyph name="Bookmark" />
+              </span>
             </button>
           ))}
           {rows.length > limit && (
             <LoadMore count={limit} load={() => setLimit(limit + 24)} />
           )}
         </>
+      )}
+      {tab === "Passages" && (
+        <button
+          type="button"
+          className="saved-review"
+          onClick={() => navigate({ page: "review", section: "episodes" })}
+        >
+          Review saved words by episode
+        </button>
       )}
       {selected && (
         <SavedDetail

@@ -61,6 +61,34 @@ for (const mode of ["dark", "light"] as const) {
       );
     });
 
+    test("Home keeps a single story action and a readable queue", async ({
+      page,
+    }) => {
+      await page.goto("/qa/reading.html?shows&library&coastHome");
+      await openSection(page, "Home");
+      const home = page.locator('#device[data-id="home"]');
+      await expect(home).toHaveAttribute("data-theme", mode);
+      const story = home.getByRole("button", { name: /Continue reading/ });
+      await expect(story).toHaveCount(1);
+      await expect(story).toContainText("00:04 / 00:42");
+      const review = home.getByRole("button", { name: /Review 15 cards/ });
+      const queue = home.getByRole("region", { name: "Up next" });
+      await expect(queue.getByRole("button")).toHaveCount(2);
+      await contrast(home.locator(".story-go"), "text");
+      await contrast(review.locator(".home-due"), "secondary");
+      await contrast(queue.locator("small").first(), "secondary");
+      await story.focus();
+      await page.keyboard.press("Tab");
+      await expect(review).toBeFocused();
+      await contrast(review, "focus");
+      const flow = await home
+        .locator(".home-scroll")
+        .evaluate((el) => el.scrollWidth - el.clientWidth);
+      expect(flow).toBeLessThanOrEqual(1);
+      await review.press("Enter");
+      await expect(page).toHaveURL(/\/review$/);
+    });
+
     test("Saved hints, tabs and vocabulary links", async ({ page }) => {
       await page.goto("/qa/reading.html?shows&library&coastListen");
       const nav = page.getByRole("navigation", { name: "Main" });

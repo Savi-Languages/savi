@@ -102,15 +102,15 @@ export function ReaderContent({
         >
           {currentPassage >= 0 && (
             <ReadingPassage
-              listenOnly
+              listenSize={prefs.listenSize}
               index={currentPassage}
               sentence={doc.sentences[currentPassage]}
               evidence={evidenceByIndex.get(currentPassage)}
               active
               playing={playing}
-              timeMs={-1}
+              timeMs={speaking || waiting ? timeMs : -1}
               {...passageProps}
-              bookmarked={false}
+              bookmarked={record.progress.bookmarks.includes(currentPassage)}
             />
           )}
         </Listening>
@@ -137,6 +137,7 @@ export function ReaderContent({
       >
         {range.start === 0 && (
           <ReaderHeading
+            cover={{ source: doc.source, title: doc.title }}
             title={doc.title}
             lang={doc.lang}
             subtitle={[doc.author, languageLabel(doc.lang)]

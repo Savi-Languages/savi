@@ -54,14 +54,10 @@ export default function PracticeHome({
           </span>
         </button>
       ))}
-      <h2>Conversation</h2>
       <div className="practice-conversation">
         <div className="practice-art town" />
         <h2>Situation practice</h2>
-        <p>
-          Choose a situation, speak or type a reply, and review the
-          conversation.
-        </p>
+        <p>Speak or type a reply, then review the conversation.</p>
         <button
           className="practice-primary"
           onClick={() => navigate({ page: "review", section: "chat" })}

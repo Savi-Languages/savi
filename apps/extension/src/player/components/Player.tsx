@@ -179,6 +179,7 @@ const Player = React.memo(function Player(props: PlayerProps) {
                         clock={clock}
                         extension={extension}
                         length={calculateLength()}
+                        mediaDurationMs={channel?.duration ? channel.duration * 1000 : undefined}
                         jumpToSubtitle={jumpToSubtitle}
                         onJumpToSubtitleHandled={onJumpToSubtitleHandled}
                         drawerOpen={drawerOpen}

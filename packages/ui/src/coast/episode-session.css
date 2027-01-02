@@ -1,5 +1,6 @@
 /* The shell reserves space for the audio dock, safe areas and navigation.
    Size to its scrollport instead of assuming a full phone viewport. */
+.coast-shell > main:has(.watching-review .coast-series) > .desk-tools,
 .coast-shell:has(.watching-review[data-review-stage="session"]) > nav.grid,
 .coast-shell
   main:has(.watching-review[data-review-stage="session"])

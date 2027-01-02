@@ -1,0 +1,238 @@
+/* Settings root shares the reading pages' width and back affordance. */
+.settings-page.more-preferences,
+.settings-page.coast-drive {
+  display: flex;
+  flex-direction: column;
+  margin: 0 auto;
+  width: min(100%, 740px);
+  padding: 0 clamp(18px, 6vw, 28px) 42px;
+  color: var(--coast-ink);
+  font:
+    510 15px/1.5 DM,
+    system-ui,
+    sans-serif;
+}
+.settings-page .preferences-back {
+  width: fit-content;
+  gap: 6px;
+  min-height: var(--coast-control);
+  color: var(--coast-focus);
+  font-size: 14px;
+  font-weight: 600;
+}
+.more-preferences > header,
+.settings-page.coast-drive > header {
+  margin: 6px 0 20px;
+}
+.more-preferences .pref-find input {
+  font-size: 15px;
+  min-height: var(--coast-control);
+  margin-bottom: 14px;
+  border-radius: 15px;
+}
+.more-preferences .pref-subtitle {
+  margin: 28px 0 7px;
+  font-size: 21px;
+  font-weight: 670;
+  letter-spacing: -0.03em;
+}
+.more-preferences > .settings-group:has(> .profile-row) {
+  border: 0;
+}
+.more-preferences .settings-group button.profile-row {
+  min-height: 84px;
+  padding: 16px;
+  background: var(--coast-wash);
+  border-radius: 20px;
+}
+.more-preferences .profile-row .account-id strong {
+  font-size: 17px;
+  letter-spacing: -0.025em;
+  font-weight: 670;
+}
+.more-preferences .account-id b {
+  width: 44px;
+  height: 44px;
+  font-size: 17px;
+}
+.more-preferences .quick-preferences:has(> :not([hidden])) {
+  margin-top: 14px;
+  background: var(--coast-soft);
+  border-radius: 20px;
+  padding: 4px 16px;
+}
+.more-preferences .quick-preferences > :is(div, label):last-child {
+  border: none;
+}
+.more-preferences .capture-preference button.settings-entry,
+.quick-preferences .pref-toggle:not([hidden]),
+.more-preferences .settings-group > button.pref-row:not(.profile-row) {
+  grid-template-columns: 24px minmax(0, 1fr) auto;
+  min-height: 60px;
+  gap: 14px;
+  font-size: 16px;
+  letter-spacing: -0.015em;
+  font-weight: 580;
+}
+.more-preferences .capture-preference button.settings-entry {
+  border: none;
+}
+.more-preferences .capture-preference button.settings-entry > svg,
+.more-preferences .settings-group > button.pref-row > svg,
+.quick-preferences .pref-toggle > svg {
+  background: none;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 0;
+  color: var(--coast-focus);
+}
+.more-preferences .capture-preference .settings-entry::after,
+.more-preferences .pref-row::after {
+  margin-right: 5px;
+}
+.more-preferences .quick-preferences small {
+  font-size: 13px;
+  font-weight: 510;
+  margin-top: 1px;
+  color: var(--coast-muted);
+}
+.more-preferences .settings-group {
+  border-color: var(--coast-line);
+}
+.more-preferences .settings-group:last-of-type {
+  border-bottom: 0;
+}
+.more-preferences .capture-preference .settings-entry:focus-visible,
+.more-preferences .settings-group > .pref-row:focus-visible {
+  outline: 2px solid var(--coast-focus);
+  outline-offset: 2px;
+}
+.more-preferences .pref-empty {
+  padding: 24px 12px;
+  text-align: center;
+  color: var(--coast-muted);
+}
+.more-preferences:has(
+    > .settings-group:not([hidden]),
+    .quick-preferences > :not([hidden])
+  )
+  .pref-empty {
+  display: none;
+}
+.pref-empty button {
+  display: block;
+  margin: auto;
+  min-height: var(--coast-control);
+  color: var(--coast-focus);
+  font-weight: 650;
+}
+/* Retain the native dialog and its focus stack across every section. */
+.settings-page dialog.coast-dialog[data-page] .settings-group-body {
+  gap: 12px;
+}
+.settings-page dialog.coast-dialog[data-page] .settings-group-body > section {
+  padding: 14px 0;
+  border-color: var(--coast-line);
+}
+.settings-page
+  dialog.coast-dialog[data-page]
+  .settings-group-body
+  > section:last-child {
+  border: 0;
+}
+.settings-page
+  dialog.coast-dialog[data-page]
+  .settings-group-body
+  > .settings-item {
+  background: var(--coast-soft);
+  border-radius: 18px;
+  padding: 14px 16px;
+  gap: 7px;
+  border: 0;
+}
+.settings-page .settings-group-body .settings-item p {
+  color: var(--coast-muted);
+}
+.settings-page dialog.coast-dialog[open] .settings-group-body select {
+  background-color: var(--coast-soft);
+  color: var(--coast-ink);
+  border: 0;
+  border-radius: 14px;
+  padding: 10px 12px;
+  max-width: 100%;
+}
+.settings-page dialog[open] .settings-key-trigger,
+.settings-page dialog[open] .settings-key-actions button {
+  min-height: var(--coast-control);
+  padding-inline: 18px;
+  border-radius: var(--coast-choice-radius);
+  font-weight: 630;
+}
+.settings-page dialog[open] .settings-key-trigger {
+  color: var(--coast-focus);
+  background: var(--coast-wash);
+  border: 0;
+}
+.settings-page dialog[open] .settings-key-form {
+  gap: 16px;
+  margin-top: 10px;
+  padding: 18px 0;
+}
+.settings-page dialog[open] .settings-key-form input {
+  background: var(--coast-soft);
+  color: var(--coast-ink);
+  border: 0;
+  border-radius: 14px;
+}
+.settings-page .settings-group-body :is(h3, h4),
+.settings-page .coast-appearance > h2,
+.coast-progress .coast-account-section {
+  margin: 10px 0 8px;
+  font-size: 19px;
+  line-height: 1.35;
+  font-weight: 660;
+  letter-spacing: -0.025em;
+  color: var(--coast-ink);
+}
+.coast-progress .coast-account-section {
+  margin-top: 24px;
+}
+.settings-page .coast-appearance > h2:not(:first-child) {
+  margin-top: 28px;
+}
+.settings-page dialog[open] .coast-appearance :is(button, [role="group"]) {
+  border-radius: var(--coast-choice-radius);
+}
+.settings-page dialog[open] .coast-appearance button {
+  min-height: 44px;
+}
+.settings-page dialog[open] .coast-appearance button[aria-pressed="true"] {
+  background: var(--coast-canvas);
+}
+.settings-page dialog[open] .settings-group-body .type-sample {
+  border-radius: 22px;
+}
+.settings-page .account-card {
+  border-radius: 23px;
+  padding: 20px;
+  background: var(--coast-wash);
+}
+.settings-page .account-card .account-id strong {
+  font-size: 18px;
+  letter-spacing: -0.025em;
+}
+.settings-page .account-card dl div + div {
+  border-top: 1px solid var(--coast-line);
+}
+.settings-page .settings-group-body > .settings-group .pref-row,
+.settings-page.background-page .settings-group > .pref-row {
+  padding-inline: 14px;
+}
+@media (max-width: 360px) {
+  .quick-preferences .pref-toggle:not([hidden]),
+  .more-preferences .settings-group > button.pref-row:not(.profile-row) {
+    font-size: 15px;
+    gap: 10px;
+  }
+}

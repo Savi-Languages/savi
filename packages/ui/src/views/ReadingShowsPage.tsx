@@ -129,6 +129,7 @@ export default function ReadingShowsPage({
       {!inShow && catalog && (
         <ShowShelf
           shows={catalog.shows ?? []}
+          episodes={all}
           search={search}
           onOpen={(key) => {
             setScope("all");

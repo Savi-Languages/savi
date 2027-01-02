@@ -1,36 +1,60 @@
 .connection-help > p {
-  background: var(--color-surface-2);
-  color: var(--color-muted);
+  background: var(--coast-soft);
+  color: var(--coast-muted);
   padding: 16px;
   font-size: 14px;
   border-radius: 16px;
   margin-bottom: 12px;
 }
 .connection-help details {
-  border-bottom: 1px solid var(--color-border);
+  border-bottom: 1px solid var(--coast-line);
 }
 .connection-help details p {
-  padding: 0 12px 14px;
+  padding: 0 4px 18px 54px;
+  line-height: 1.55;
+  color: var(--coast-muted);
+  font-size: 14px;
 }
-.connection-help summary {
-  grid-template-columns: 40px 1fr auto;
-  padding: 12px 0;
+.connection-help details > summary.settings-entry {
+  grid-template-columns: 40px minmax(0, 1fr) auto;
+  padding: 14px 0;
+  border: 0;
+  border-radius: 0;
+}
+.connection-help details > summary.settings-entry::after {
+  content: "";
+  display: block;
+  border-radius: 0;
+  background: none;
+  border-color: var(--coast-muted);
+  transition: transform 160ms ease;
+}
+.connection-help details[open] > summary.settings-entry::after {
+  transform: rotate(45deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .connection-help details > summary.settings-entry::after {
+    transition: none;
+  }
+}
+[data-reduce-motion] .connection-help details > summary.settings-entry::after {
+  transition: none;
 }
 .connection-help .settings-entry svg {
   width: 40px;
   height: 40px;
   padding: 10px;
   border-radius: 12px;
-  background: var(--color-surface-2);
+  background: var(--coast-soft);
 }
 .connection-help [data-connected="true"] svg {
-  color: var(--color-success, var(--color-accent));
+  color: var(--coast-success);
   background: color-mix(in srgb, currentColor 12%, transparent);
 }
 .connection-help small {
   display: block;
   font-weight: 400;
-  color: var(--color-muted);
+  color: var(--coast-muted);
 }
 .connection-help button {
   display: flex;
@@ -42,7 +66,7 @@
   margin: 24px 0;
   border-radius: 30px;
   font-weight: 600;
-  color: var(--color-accent);
+  color: var(--coast-focus);
   background: color-mix(in srgb, currentColor 10%, transparent);
 }
 .connection-help h2 {

@@ -1,8 +1,8 @@
-import { episodeCountLabel } from "../lib/format";
+import { ReviewHarbor } from "./review/ReviewHarbor";
 import { useShowLibrary } from "../lib/showLibrary";
 import { showOf } from "../lib/episodeDisplay";
 import LoadMore from "./LoadMore";
-import ShowArtwork from "./ShowArtwork";
+import { ReviewShow } from "./ReviewShelfRows";
 import { usePageSnapshot } from "../lib/usePageSnapshot";
 import Icon from "./Icon";
 import SubtitlePreferences from "./SubtitlePreferences";
@@ -100,10 +100,12 @@ export default function ReviewHome({
   const [visible, setVisible] = useState(12);
   useEffect(() => setVisible(12), [lang, search]);
   const sources = new Map<string, (typeof library.episodes)[number]>();
+  const localCounts = new Map<string, number>();
   const filter = search?.trim().toLocaleLowerCase();
   if (episodes && lang === "ja") {
     for (const ep of library.episodes) {
       const name = showOf(ep) ?? "Other watching";
+      localCounts.set(name, (localCounts.get(name) ?? 0) + 1);
       if (!filter || name.toLocaleLowerCase().includes(filter))
         sources.set(name, ep);
     }
@@ -126,36 +128,31 @@ export default function ReviewHome({
         </button>
       </header>
       <div className="review-banner">
+        <ReviewHarbor />
         <div>
-          <small>All words</small>
-          <p>
-            {Number.isFinite(due) ? (
-              <>
-                <strong>{due}</strong> due now
-              </>
-            ) : (
-              "Mixed practice"
-            )}
-          </p>
+          {Number.isFinite(due) ? (
+            <p>
+              <strong>{due?.toLocaleString()}</strong>
+              <span>{due === 1 ? "card due" : "cards due"}</span>
+            </p>
+          ) : (
+            <p>Mixed practice</p>
+          )}
+          <button onClick={start} disabled={disabled}>
+            Start review <Glyph name="Next" />
+          </button>
         </div>
-        <div className="deck-art" aria-hidden="true">
-          <i />
-          <i />
-          <i aria-hidden="true">{lang === "ja" ? "海" : lang.toUpperCase()}</i>
-        </div>
-        <button onClick={start} disabled={disabled}>
-          Start review <Glyph name="Next" />
-        </button>
       </div>
       {episodes && (
-        <>
+        <section className="review-shortlist">
           <header>
             <h2>By show</h2>
             <button
               aria-label="Find a show"
+              aria-expanded={search !== undefined}
               onClick={() => setSearch(search === undefined ? "" : undefined)}
             >
-              <Glyph name="Find" />
+              <Glyph name={search === undefined ? "Find" : "Close"} />
             </button>
           </header>
           {search !== undefined && (
@@ -168,40 +165,24 @@ export default function ReviewHome({
               onChange={(e) => setSearch(e.target.value)}
             />
           )}
-          {shows.slice(0, visible).map((name) => {
-            const ep = sources.get(name);
-            const count = counts.get(name);
+          {shows.slice(0, search === undefined ? 3 : visible).map((name) => {
+            const total = counts.get(name);
             return (
-              <button
-                className="review-series"
-                aria-label={name}
+              <ReviewShow
                 key={name}
-                onClick={() => chooseShow?.(name)}
-              >
-                <span>
-                  <ShowArtwork
-                    coast
-                    showKey={ep?.showId?.trim() || name}
-                    captureId={ep?.captureId}
-                    title={name}
-                  />
-                </span>
-                <strong>
-                  {name}
-                  {count && <small>{episodeCountLabel(count.episodes)}</small>}
-                </strong>
-                {count && (
-                  <small className="series-total">{count.due} due</small>
-                )}
-                <Glyph name="Step" />
-              </button>
+                name={name}
+                episode={sources.get(name)}
+                count={total?.episodes ?? localCounts.get(name)}
+                due={total?.due}
+                onShow={chooseShow}
+              />
             );
           })}
-          {shows.length > visible && (
+          {search !== undefined && shows.length > visible && (
             <LoadMore count={visible} load={() => setVisible((n) => n + 12)} />
           )}
-          {!shows.length && episodes}
-        </>
+          {episodes}
+        </section>
       )}
       {below && (
         <>
@@ -211,7 +192,6 @@ export default function ReviewHome({
             : below}
         </>
       )}
-      {!!shows.length && episodes}
       {cards && cardPreferences?.(() => setCards(false))}
       {options && !subtitles && !cards && (
         <ReadingDialog

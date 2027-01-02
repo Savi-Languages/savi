@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { generatedTile, youtubeThumbnail } from "../lib/showTile";
-import { usePoster } from "../lib/usePoster";
+import { CoastJacket } from "./library/CoastJacket";
+import { usePosterState } from "../lib/usePoster";
 import "./showShelf.css";
 
 /** These small silhouettes keep the
@@ -131,16 +132,18 @@ export default function ShowArtwork({
   captureId,
   coast = false,
   landscape = !coast,
+  jacket = false,
 }: {
   coast?: boolean;
   landscape?: boolean;
+  jacket?: boolean;
   showKey: string;
   title: string;
   captureId?: string | null;
 }) {
   const tile = generatedTile(showKey, title);
   const thumb = youtubeThumbnail(captureId);
-  const fetched = usePoster(showKey, title, thumb === null);
+  const fetched = usePosterState(showKey, title, thumb === null);
   const [failed, setFailed] = useState<string[]>([]);
   const [loaded, setLoaded] = useState<string>();
   const art = [fetched?.backdropUrl, fetched?.posterUrl, thumb].find(
@@ -155,7 +158,13 @@ export default function ShowArtwork({
       style={landscape ? { background: tile.background } : undefined}
     >
       {(!art || loaded !== art) &&
-        (!landscape ? (
+        (jacket ? (
+          fetched === undefined || art ? (
+            <span className="coast-cover-placeholder" />
+          ) : (
+            <CoastJacket title={title} identity={showKey} />
+          )
+        ) : !landscape ? (
           <span className="coast-cover-placeholder">{tile.initials}</span>
         ) : (
           <>

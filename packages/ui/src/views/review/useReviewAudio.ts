@@ -1,3 +1,4 @@
+import { sentenceWindow } from "@savi/shared/sentence-playback";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { hasNativePlayback } from "../../lib/playbackElement";
 import { playNativeEpisodeClip } from "../../lib/nativeEpisodeClip";
@@ -76,15 +77,25 @@ export function useReviewAudio(
     playingClip,
     setFailedLine,
   } = state;
-  const shownClipKey = shownLine
-    ? ClipBytesCache.key(
-        audioCacheKey(shownLine),
-        shownLine.startMs,
-        shownLine.endMs,
-      )
-    : null;
+  const prefetchSpan =
+    shownLine && sentenceWindow(shownLine.startMs, shownLine.endMs);
+  const shownClipKey =
+    shownLine && prefetchSpan
+      ? ClipBytesCache.key(
+          audioCacheKey(shownLine),
+          prefetchSpan.startMs,
+          prefetchSpan.endMs,
+        )
+      : null;
   useEffect(() => {
-    if (nativeClips || !clipSupported || !shownLine || !shownClipKey) return;
+    if (
+      nativeClips ||
+      !clipSupported ||
+      !shownLine ||
+      !shownClipKey ||
+      !prefetchSpan
+    )
+      return;
     void (async () => {
       const fetchRange = episodeRangeFetcher(shownLine.episode);
       const probe = await clipCache.get(audioCacheKey(shownLine), fetchRange);
@@ -95,8 +106,8 @@ export function useReviewAudio(
             clipCache,
             audioCacheKey(shownLine),
             fetchRange,
-            shownLine.startMs,
-            shownLine.endMs,
+            prefetchSpan.startMs,
+            prefetchSpan.endMs,
           ),
         )
         .catch(() => {
@@ -232,11 +243,12 @@ export function useReviewAudio(
         let indexed = began;
         setLoadingLine(line.text);
         try {
+          const { startMs, endMs } = sentenceWindow(line.startMs, line.endMs);
           if (nativeClips) {
             const clip = await playNativeEpisodeClip(
               line.episode,
-              line.startMs,
-              line.endMs,
+              startMs,
+              endMs,
               () => !request.signal.aborted,
             );
             accept(clip);
@@ -255,17 +267,15 @@ export function useReviewAudio(
           const clip = await playLineClip(
             meta,
             fetchRange,
-            line.startMs,
-            line.endMs,
+            startMs,
+            endMs,
             // Share the prefetch rather than racing it: if the warm-up for
             // this exact clip is still in flight, await THAT request instead
             // of opening a second one on the same slow link.
             // Through the index cache, so audio the migration replaced since
             // the index was read is re-probed rather than mis-sliced.
-            clipBytes.get(
-              ClipBytesCache.key(key, line.startMs, line.endMs),
-              () =>
-                loadClip(clipCache, key, fetchRange, line.startMs, line.endMs),
+            clipBytes.get(ClipBytesCache.key(key, startMs, endMs), () =>
+              loadClip(clipCache, key, fetchRange, startMs, endMs),
             ),
             request.signal,
           );

@@ -38,7 +38,9 @@ for (const theme of ["light", "dark"] as const) {
       await expect(root.locator(".reader-timeline")).toBeInViewport();
       await expect(root.locator(".reading-scroll")).toBeHidden();
       if (route === "episode") {
-        const caption = root.locator(".book-listen > button");
+        const caption = root.locator(".book-listen > .coast-listen-copy");
+        const word = caption.getByRole("button", { name: "弁護士" });
+        await expect(word).toBeVisible();
         await expect(caption).toBeInViewport({ ratio: 0.99 });
         await expect(root.locator(".record-play")).toBeInViewport({
           ratio: 0.99,

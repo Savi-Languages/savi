@@ -1,3 +1,5 @@
+/* The front of an episode card and a mixed card share one surface.
+   Imported in both the app and the Studio shadow root. */
 .study-prompt {
   display: flex;
   position: relative;
@@ -23,7 +25,7 @@
   border-radius: 0 0 26px 26px;
   z-index: -1;
 }
-.study-prompt .due-prompt {
+.study-prompt :is(.due-prompt, .eyebrow) {
   display: block;
   color: var(--coast-muted);
   font:
@@ -33,11 +35,12 @@
   letter-spacing: -0.012em;
   text-transform: none;
 }
-.study-prompt :is(.review-front, .due-word) {
+.study-prompt :is(.review-front, .due-word, .answerTerm) {
   max-width: 100%;
   min-width: 0;
 }
-.study-prompt .due-word h2 {
+.study-prompt .due-word h2,
+.questionFace.study-prompt h1[lang="ja"] {
   margin: 0;
   font:
     635 clamp(44px, 14vw, 78px)/1.32 "Yu Mincho",
@@ -54,11 +57,13 @@
     sans-serif;
   letter-spacing: -0.025em;
 }
-.study-prompt .due-word h2[data-phrase] {
+.study-prompt .due-word h2[data-phrase],
+.questionFace.study-prompt .answerTerm h1[data-phrase] {
   font-size: clamp(25px, 7vw, 40px);
   line-height: 1.5;
 }
-.study-prompt .due-audio button {
+.study-prompt .due-audio button,
+.questionFace.study-prompt .listenPair button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -73,6 +78,23 @@
     sans-serif;
   background: var(--coast-canvas);
 }
+.questionFace.study-prompt .listenPair {
+  margin: 0;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+.study-prompt .review-context-line {
+  font-size: 17px;
+  line-height: 1.76;
+  max-width: 92%;
+  color: var(--coast-muted);
+  text-align: center;
+  margin: 6px auto 0;
+}
+.study-prompt .review-context-surface {
+  font-weight: 680;
+  color: var(--coast-focus);
+}
 .study-prompt .review-front {
   gap: 16px;
 }
@@ -81,7 +103,8 @@
     gap: 10px;
     padding: 20px 16px 36px;
   }
-  .study-prompt .due-word h2 {
+  .study-prompt .due-word h2,
+  .questionFace.study-prompt h1[lang="ja"] {
     font-size: 42px;
   }
   .study-shore {

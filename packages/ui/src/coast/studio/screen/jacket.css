@@ -1,0 +1,66 @@
+.home-jacket {
+  position: relative;
+  display: block;
+  height: 100%;
+  width: 100%;
+  --sky: var(--coast-art-c2e4ff);
+  --sun: var(--coast-art-ffcd3d);
+  --haze: var(--coast-art-80beff);
+  --water: var(--coast-art-337efd);
+  --far: var(--coast-art-1052d3);
+  --near: var(--coast-art-072f87);
+}
+.home-jacket[data-scene="1"] {
+  --sky: var(--coast-art-a3e7df);
+  --sun: var(--coast-art-ffef84);
+  --haze: var(--coast-art-5abe9f);
+  --water: var(--coast-art-00b397);
+  --far: var(--coast-art-008782);
+  --near: var(--coast-art-064e4d);
+}
+.home-jacket[data-scene="3"] {
+  --sky: var(--coast-art-ffe77a);
+  --sun: var(--coast-art-ff6036);
+  --haze: var(--coast-art-ffcd3d);
+  --water: var(--coast-art-ff8524);
+  --far: var(--coast-art-ff620d);
+  --near: var(--coast-scrim-ink);
+}
+.home-jacket[data-scene="2"] {
+  --sky: var(--coast-art-80beff);
+  --sun: var(--coast-art-e9f6ff);
+  --haze: var(--coast-art-337efd);
+  --water: var(--coast-art-1052d3);
+  --far: var(--coast-art-072f87);
+  --near: var(--coast-scrim-ink);
+}
+.home-jacket svg {
+  width: 100%;
+  height: 100%;
+}
+.home-jacket .coast-cover-placeholder {
+  position: absolute;
+  background: transparent;
+  left: 13%;
+  top: 14%;
+  height: auto;
+  width: auto;
+  font: 600 clamp(21px, 7cqw, 35px)/1.15 var(--serif);
+  color: var(--coast-night-bg);
+  writing-mode: vertical-rl;
+}
+.home-thumbnail .home-jacket .coast-cover-placeholder {
+  font-size: clamp(12px, 3.3cqw, 16px);
+  left: 12%;
+  top: 12%;
+}
+.heroart .show-art .coast-cover-placeholder {
+  background: linear-gradient(
+    148deg,
+    var(--coast-studio-wash),
+    var(--coast-chart-watch)
+  );
+  font-size: 36px;
+  color: var(--coast-night-bg);
+  padding-bottom: 22%;
+}

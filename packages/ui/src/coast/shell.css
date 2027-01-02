@@ -15,21 +15,6 @@
   letter-spacing: -0.06em;
 }
 
-.coast-brand::before {
-  content: "";
-  width: 26px;
-  height: 26px;
-  background: var(--coast-focus);
-  mask:
-    linear-gradient(currentColor 0 0) 0 60% / 12% 30%,
-    linear-gradient(currentColor 0 0) 25% 65% / 12% 68%,
-    linear-gradient(currentColor 0 0) 50% 50% / 12% 100%,
-    linear-gradient(currentColor 0 0) 75% 40% / 12% 64%,
-    linear-gradient(currentColor 0 0) 100% 35% / 12% 26%;
-  mask-repeat: no-repeat;
-  border-radius: 50%;
-}
-
 .coast-shell > nav > button {
   border-radius: 24px;
   min-height: var(--coast-control);
@@ -275,5 +260,13 @@
     gap: 0;
     font-size: 0;
     padding-bottom: 22px;
+  }
+  .coast-shell .coast-brand .soak-wordmark > span {
+    display: none;
+  }
+  .coast-shell .coast-brand .soak-wordmark {
+    width: 28px;
+    aspect-ratio: 1;
+    background-image: var(--soak-mark);
   }
 }

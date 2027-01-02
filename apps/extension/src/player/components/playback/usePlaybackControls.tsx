@@ -48,7 +48,7 @@ export function usePlaybackControls(
         (clock: Clock, mediaAdapter: MediaAdapter, forwardToMedia: boolean) => {
             if (
                 (playModesRef.current.has(PlayMode.repeat) || playModesRef.current.has(PlayMode.autoPause)) &&
-                pendingAutoRepeatTargetTimestamp.current > 0
+                pendingAutoRepeatTargetTimestamp.current !== undefined
             ) {
                 seek(pendingAutoRepeatTargetTimestamp.current, clock, forwardToMedia);
                 resetPendingAutoRepeatTargetTimestamp();
@@ -230,7 +230,7 @@ export function usePlaybackControls(
 
                 const playing = clock.running;
 
-                if (pendingAutoRepeatTargetTimestamp.current > 0) {
+                if (pendingAutoRepeatTargetTimestamp.current !== undefined) {
                     return;
                 }
 

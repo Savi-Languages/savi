@@ -165,7 +165,7 @@ test('Replay line uses the host player controls without writing to the media ele
     Array.from(shadow.querySelectorAll('button'))
         .find((b) => b.textContent === 'Replay line')!
         .click();
-    expect(deps.seek).toHaveBeenCalledWith(1);
+    expect(deps.seek).toHaveBeenCalledWith(0.65);
     expect(deps.play).toHaveBeenCalledTimes(1);
     expect(video.currentTime).toBe(2);
     expect(directPlay).not.toHaveBeenCalled();

@@ -1,232 +1,252 @@
 .review-home {
-  font-family: DM, system-ui, sans-serif;
   width: 100%;
   max-width: 760px;
-  letter-spacing: -0.224px;
   margin-inline: auto;
-  padding: 10px clamp(18px, 5.9vw, 40px) 40px;
+  padding: 10px clamp(18px, 5.9vw, 40px) 46px;
   color: var(--coast-ink);
+  font-family: DM, system-ui, sans-serif;
+  letter-spacing: -0.014em;
 }
-.review-home header,
-.review-series {
+.review-home header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 13px;
+  gap: 10px;
 }
-.review-home h1 {
-  font-size: 33px;
+.review-home h1,
+.review-shelf-heading h1 {
+  font-size: clamp(28px, 8.6vw, 35px);
   font-weight: 700;
   letter-spacing: -0.047em;
   line-height: 1.15;
   margin-right: auto;
 }
 .review-home h2 {
+  font-weight: 690;
   font-size: 21px;
-  line-height: 1.25;
-  letter-spacing: -0.036em;
-  font-weight: 700;
-  margin: 21.875px 0 14.875px;
+  line-height: 1.28;
+  letter-spacing: -0.035em;
 }
 .review-home header button {
   display: grid;
   place-items: center;
-  width: 44px;
-  height: 44px;
+  width: 48px;
+  height: 48px;
+  margin-right: -6px;
   border-radius: 50%;
+}
+.review-home header button:hover {
   background: var(--coast-soft);
 }
-.review-home h2 + button {
-  background: transparent;
+.review-home header button svg {
+  width: 21px;
+  height: 21px;
 }
 .review-banner {
-  display: grid;
-  grid-template-columns: 1fr auto;
-  background: var(--coast-wash);
-  padding: 19px 21px 17px;
-  align-items: center;
-  gap: 20px 16px;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
   border-radius: 23px;
-  margin: 20px 0 8px;
+  padding: 25px 6%;
+  margin: 15px 0 19px;
+  background: linear-gradient(
+    135deg,
+    var(--coast-soft),
+    var(--coast-wash) 60%,
+    color-mix(in srgb, var(--coast-review-card) 55%, var(--coast-wash))
+  );
 }
-.review-banner small {
-  text-transform: uppercase;
-  color: var(--coast-focus);
-  font-size: 12px;
+.review-harbor {
+  position: absolute;
+  right: -7px;
+  bottom: 0;
+  height: 96%;
+  width: auto;
+  pointer-events: none;
+  z-index: -1;
+  color: var(--coast-ink);
+  mask-image: linear-gradient(90deg, transparent 41%, currentColor 66%);
+}
+.review-moon {
+  display: none;
+}
+[data-coast="dark"] .review-moon {
   display: block;
-  line-height: 1.35;
-  font-weight: 700;
-  letter-spacing: 0.08em;
+  fill: var(--coast-wash);
 }
 .review-banner p {
-  margin: 7px 0 0;
-  font-size: 21px;
-  line-height: 1.45;
-  font-weight: 640;
-  letter-spacing: -0.034em;
+  /* Hold the number and one line of copy while the count is loading. */
+  --review-count-size: clamp(37px, 11.8vw, 54px);
+  min-height: calc(var(--review-count-size) + 25px);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  font-size: 20px;
+  font-weight: 620;
+  line-height: 1.25;
+  letter-spacing: -0.03em;
 }
 .review-banner strong {
-  font-size: 55px;
-  font-weight: 700;
-  line-height: 1.08;
-  letter-spacing: -0.065em;
-  margin-right: 3px;
-}
-.review-banner button {
-  grid-column: 1/-1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 9px;
-  height: 48px;
-  border-radius: 30px;
-  color: var(--coast-on-accent);
-  background: var(--coast-accent);
-  font-size: 16px;
-  font-weight: 675;
-  line-height: 1.3;
-  letter-spacing: inherit;
-}
-.deck-art {
-  display: grid;
-  place-items: center;
-  color: var(--coast-focus);
-}
-.deck-art svg {
-  width: 82px;
-  height: 82px;
-}
-.review-series {
-  min-height: 90px;
-  width: 100%;
-  text-align: left;
-  border-bottom: none;
-}
-.review-series strong {
-  font-size: 17px;
-  font-weight: 620;
-  line-height: 27px;
-  flex: 1;
+  display: block;
+  font-weight: 690;
+  font-size: var(--review-count-size);
+  line-height: 1;
+  letter-spacing: -0.057em;
+  max-width: 72%;
   overflow-wrap: anywhere;
 }
-.review-series > span {
+.review-banner span {
   display: block;
-  width: 67px;
-  height: 62px;
-  border-radius: 14px;
-  overflow: hidden;
+  margin-top: 5px;
+  font-size: 16px;
+  font-weight: 550;
+  letter-spacing: -0.014em;
 }
-.review-series span svg {
-  width: 100%;
-  height: 100%;
+.review-banner button {
+  display: inline-flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: center;
+  font-size: 15px;
+  font-weight: 680;
+  margin-top: 19px;
+  min-height: 48px;
+  padding: 9px 19px;
+  border-radius: 30px;
+  background: var(--coast-accent);
+  color: var(--coast-on-accent);
+}
+.review-banner button svg {
+  width: 18px;
+  height: 18px;
 }
 .review-home input[type="search"] {
   width: 100%;
-  height: 46px;
-  border-radius: 14px;
+  min-height: 48px;
+  border-radius: 15px;
   background: var(--coast-soft);
+  margin-bottom: 8px;
+  font-size: 16px;
   padding: 0 14px;
 }
-
-.review-banner .deck-art {
-  position: relative;
-  width: 120px;
-  height: 88px;
-  margin: -10px 24px 0 -16px;
-  transform: scale(0.82);
-  transform-origin: right center;
+.review-shortlist .review-series {
+  display: flex;
+  width: 100%;
+  gap: 13px;
+  align-items: center;
+  padding-block: 10px;
+  text-align: start;
 }
-.deck-art i {
-  position: absolute;
-  width: 78px;
-  height: 101px;
-  border-radius: 15px;
-  transform: rotate(-18deg);
-  background: var(--coast-review-card);
-  left: 8px;
-  top: 4px;
-  box-shadow: var(--coast-review-shadow);
-}
-.deck-art i:nth-child(2) {
-  top: -1px;
-  left: 35px;
-  background: var(--coast-accent);
-  transform: rotate(-5deg);
-}
-.deck-art i:last-child {
-  display: grid;
-  place-items: center;
-  left: 61px;
-  top: 1px;
-  background: var(--coast-on-accent);
-  color: var(--coast-on-paper);
-  font:
-    620 48px "Yu Mincho",
-    serif;
-  transform: rotate(13deg);
-}
-@media (width < 360px) {
-  .review-banner .deck-art {
-    width: 72px;
-    transform: scale(0.63);
-    transform-origin: left center;
-  }
-}
-
-.review-series > span {
-  flex-shrink: 0;
-}
-.review-series strong small {
+.review-shortlist .review-series > .show-art {
   display: block;
-  color: var(--coast-muted);
+  width: clamp(70px, 22vw, 103px);
+  height: auto;
+  aspect-ratio: 1.42;
+  border-radius: 13px;
+  overflow: hidden;
+  flex: none;
+}
+.review-shortlist .home-jacket .coast-cover-placeholder {
+  font-size: 11px;
+}
+.review-series-title {
+  flex: 1;
+  min-width: 0;
+  line-height: 1.36;
+}
+.review-series-title strong {
+  display: block;
+  color: var(--coast-ink);
+  font-weight: 650;
+  font-size: 16px;
+  overflow-wrap: anywhere;
+  letter-spacing: -0.018em;
+}
+.review-series-title small {
+  display: block;
+  margin-top: 4px;
   font-size: 13.5px;
-  font-weight: 450;
-  line-height: 1.44;
-  margin-top: 3px;
+  color: var(--coast-muted);
 }
 .review-series .series-total {
-  background: var(--coast-wash);
   color: var(--coast-focus);
-  padding: 4px 9px;
-  border-radius: 9px;
-  font-weight: 610;
-  font-size: 12.5px;
-  line-height: 1.4;
-  letter-spacing: normal;
+  font-weight: 630;
+  font-size: 14px;
   white-space: nowrap;
 }
-
-.review-banner button svg {
-  width: 19px;
-  height: 19px;
-}
-.review-home .review-series > svg {
-  width: 17px;
-  height: 17px;
+.review-shortlist .review-series > svg {
   color: var(--coast-muted);
+  margin-left: -6px;
 }
 .review-home .review-episode-choice {
-  width: 100%;
-  margin-top: 12px;
-  background: none;
-  border: none;
+  justify-content: start;
+  padding: 8px 0;
+  gap: 4px;
+  background: transparent;
+  border: 0;
+  border-radius: 12px;
   color: var(--coast-focus);
+  font-weight: 620;
+  font-size: 15px;
 }
 .review-home > h2 {
-  margin: 25.875px 0 13px;
+  border-top: 1px solid var(--coast-line);
+  margin: 12px 0;
+  padding-top: 24px;
 }
-
+.review-home > section[aria-label="Estimated word recall"] {
+  margin-top: 24px;
+}
 .review-home .vocab-entry strong {
   font-weight: 620;
   line-height: 1.36;
 }
 .review-home .vocab-entry small {
   font-size: 13.5px;
+  line-height: 1.45;
   font-weight: 450;
-  line-height: 1.44;
 }
 .review-home .vocab-entry > svg {
   width: 17px;
+}
+@media (max-width: 369px) {
+  .review-harbor {
+    right: -12px;
+    height: 90%;
+  }
+  .review-banner button {
+    padding-inline: 15px;
+  }
+  .review-shortlist .review-series {
+    gap: 10px;
+  }
+}
+@media (min-width: 64rem) {
+  .review-home {
+    max-width: 1120px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    column-gap: 6%;
+    align-items: start;
+  }
+  .review-home > header {
+    grid-column: 1/-1;
+  }
+  .review-home .review-shortlist {
+    grid-column: 2;
+    grid-row: 2 / span 8;
+    margin-top: 10px;
+  }
+  .review-home .review-shortlist header {
+    margin-bottom: 6px;
+  }
+  .review-home > :not(header, .review-shortlist) {
+    grid-column: 1;
+    min-width: 0;
+  }
+  .review-banner {
+    padding-block: 32px;
+  }
 }
 
 .coast-card-source,

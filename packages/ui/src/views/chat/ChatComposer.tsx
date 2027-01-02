@@ -1,3 +1,4 @@
+import { LoadingMark } from "../LoadingLabel";
 // How the learner acts: say something, or do something.
 //
 // The two modes are the founder's, and the split is not cosmetic. SPEECH is
@@ -286,13 +287,7 @@ export default function ChatComposer({
         </span>
       ) : transcribing ? (
         <span className="flex items-center gap-1.5">
-          <span
-            aria-hidden="true"
-            className={
-              "h-3 w-3 animate-spin rounded-full border-2 border-accent/30 " +
-              "border-t-accent motion-reduce:animate-none"
-            }
-          />
+          <LoadingMark />
           {/* The spinner alone on a phone, where the label squeezed the box
               to half its width; the button's name says it either way. */}
           <span className="hidden sm:inline">Transcribing</span>

@@ -2,41 +2,42 @@
   font-family: DM, system-ui, sans-serif;
   container-type: inline-size;
 }
-.reading-reader .book-head {
+.reading-reader[data-mode] .book-head {
   display: grid;
-  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  grid-template-columns: 48px minmax(0, 1fr) 48px;
+  align-items: center;
   justify-items: center;
-  padding: 10px clamp(12px, 3.5cqw, 44px);
+  padding: 8px clamp(10px, 3.8cqw, 34px);
   border: 0;
 }
 .book-head .coast-choice[role="group"] {
-  width: min(100%, 180px);
+  width: min(100%, 198px);
   flex-wrap: nowrap;
-  padding: 4px;
   gap: 0;
-  border-radius: 30px;
+  padding: 3px;
+  border-radius: var(--coast-choice-radius);
 }
 .reading-reader .book-head [aria-pressed] {
-  width: 86px;
-  padding: 6px 12px;
-  min-height: 32px;
-  height: auto;
-  font-size: 14px;
+  flex: 1;
+  min-width: 0;
+  min-height: var(--coast-control);
+  padding: 6px 8px;
+  font-size: 15px;
   font-weight: 630;
   background: transparent;
-  border-radius: 20px;
   color: var(--coast-muted);
+  border-radius: var(--coast-choice-radius);
 }
 .reading-reader .book-head [aria-pressed="true"] {
-  background: var(--coast-surface);
   color: var(--coast-focus);
+  background: var(--coast-surface);
   box-shadow: var(--coast-selected-shadow);
 }
 .book-options button,
 .book-title button,
 .book-head > button {
-  min-height: 44px;
-  min-width: 44px;
+  min-height: var(--coast-control);
+  min-width: var(--coast-control);
   display: grid;
   place-items: center;
 }
@@ -44,63 +45,81 @@
   width: 100%;
   color: var(--coast-focus);
 }
+.reading-reader .book-head > button,
+.reading-reader .book-title button {
+  color: var(--coast-ink);
+  border-radius: 50%;
+}
+.reading-reader .book-head > button:is(:hover, [aria-expanded="true"]),
+.reading-reader .book-title button[aria-pressed="true"] {
+  color: var(--coast-focus);
+  background: var(--coast-wash);
+}
 .reading-reader[data-mode] .reading-paper {
   width: 100%;
   max-width: 716px;
+  padding: 8px clamp(8px, 3.1cqw, 26px) 76px;
   margin-inline: auto;
-  padding: 13px clamp(24px, 6.8cqw, 46px) 78px;
 }
 .book-title {
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  margin-bottom: 23px;
+  align-items: center;
+  gap: clamp(10px, 3.6cqw, 18px);
+  margin: 4px 0 18px;
+  padding: 0 2px 19px 9px;
+  border-bottom: 1px solid var(--coast-line);
+}
+.book-title > div {
+  min-width: 0;
+  flex: 1;
+}
+.reader-cover {
+  display: block;
+  flex: none;
+  width: clamp(48px, 15cqw, 68px);
+  aspect-ratio: 1;
+  border-radius: 15px;
+  overflow: hidden;
+  background: var(--coast-wash);
+}
+.reader-cover .show-art,
+.reader-cover img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 .book-title h1,
-.book-listen h1 {
+.record-caption h1 {
   font:
-    660 clamp(26px, 6.6cqw, 34px)/1.55 "Yu Mincho",
-    serif;
-  letter-spacing: 0.005em;
+    680 clamp(20px, 5.8cqw, 27px)/1.35 DM,
+    system-ui,
+    sans-serif;
+  letter-spacing: -0.035em;
   overflow-wrap: anywhere;
 }
-.book-title p,
-.book-listen p {
-  margin-top: 5px;
-  color: var(--coast-muted);
-  font-size: 14px;
+.book-title h1:lang(ja),
+.record-caption h1:lang(ja) {
+  font-family: "Yu Mincho", "Noto Serif JP", serif;
+  letter-spacing: 0.01em;
 }
-.book-title [aria-pressed="true"] {
-  color: var(--coast-focus);
+.book-title p,
+.record-caption p {
+  margin-top: 4px;
+  color: var(--coast-muted);
+  font:
+    510 14px/1.46 DM,
+    system-ui,
+    sans-serif;
+  overflow-wrap: anywhere;
 }
 .reading-reader[data-mode] .reading-passage {
-  display: block;
-  margin: 17px 0 0;
-  padding: 0;
+  margin: 4px 0;
   border: 0;
   position: relative;
   background: transparent;
-  letter-spacing: 0.02em;
-  font-weight: 540;
-}
-.reading-reader[data-mode] .reading-passage.is-active {
-  color: var(--coast-focus);
-}
-.reading-reader[data-mode] .reading-passage > button {
-  position: absolute;
-  top: 0;
-  width: 28px;
-  min-width: 0;
-  opacity: 0;
-}
-.reading-reader[data-mode] .reading-passage:is(:hover, :focus-within) > button {
-  opacity: 1;
-}
-.reading-reader[data-mode] .reading-study {
-  right: -26px;
-}
-.reading-reader[data-mode] .reading-cue {
-  left: -26px;
+  letter-spacing: 0.012em;
+  font-weight: 510;
 }
 .reading-reader[data-mode="listen"] .reading-scroll {
   position: absolute;
@@ -111,13 +130,13 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 20px 28px;
+  padding: 8px clamp(20px, 6cqw, 48px) 16px;
   text-align: center;
 }
 
 .book-record {
   margin: 0 auto 26px;
-  width: min(76cqw, 41dvh, 398px);
+  width: min(69cqw, 33dvh, 360px);
   aspect-ratio: 1;
   position: relative;
   border-radius: 50%;
@@ -155,7 +174,7 @@
   position: absolute;
   inset: 0;
   margin: auto;
-  width: 26%;
+  width: 27%;
   aspect-ratio: 1;
   height: auto;
   display: grid;
@@ -189,8 +208,11 @@
   grid-template-columns: 48px 54px 54px 48px;
   justify-content: space-between;
   justify-items: center;
-  row-gap: 20px;
-  padding: 0 15px 27px;
+  width: 100%;
+  max-width: 600px;
+  margin-inline: auto;
+  row-gap: clamp(10px, 2.1dvh, 18px);
+  padding: 0 0 8px;
 }
 .reading-reader[data-mode="listen"] .reader-timeline {
   grid-column: 1/-1;
@@ -206,11 +228,11 @@
   height: 54px;
 }
 .reading-reader[data-mode] .reader-timeline {
-  grid-template-rows: 30px auto;
+  grid-template-rows: 44px auto;
 }
 .reading-reader[data-mode] .reader-timeline input {
   appearance: none;
-  height: 30px;
+  height: 44px;
   background: linear-gradient(
       90deg,
       var(--coast-focus) var(--played),
@@ -221,8 +243,8 @@
 .reader-timeline input::-webkit-slider-thumb {
   appearance: none;
   border-radius: 50%;
-  width: 10px;
-  height: 10px;
+  width: 13px;
+  height: 13px;
   background: var(--coast-focus);
 }
 .reading-reader[data-mode] .reading-passage.is-active {
@@ -315,11 +337,4 @@
   border-radius: 50%;
   border: 1px solid color-mix(in srgb, var(--coast-on-accent) 20%, transparent);
   pointer-events: none;
-}
-
-.playback-screen[data-mode] .book-listen > button {
-  display: block;
-  margin: 36px auto 24px;
-  max-width: 24em;
-  overflow-wrap: anywhere;
 }

@@ -264,8 +264,15 @@ export default class SubtitleController {
 
             this.onSeekableSlice?.(seekableSlice);
 
+            if (!this.context.video.seeking) {
+                this.autoPauseContext.observeEnd(
+                    this.context.video.currentTime * 1000,
+                    this.context.video.duration * 1000,
+                    (start, end) =>
+                        this.seekableSubtitleCollection.subtitlesIn(start, end).filter((s) => this._trackEnabled(s))
+                );
+            }
             if (slice.willStopShowing && this._trackEnabled(slice.willStopShowing)) {
-                this.autoPauseContext.willStopShowing(slice.willStopShowing);
                 this.onSaviWillStopShowing?.(slice.willStopShowing);
             }
 

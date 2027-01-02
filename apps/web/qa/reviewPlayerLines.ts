@@ -9,7 +9,13 @@ export function playerLines(
   const { line, flashcardLibrary, flashcardCue } = fixture;
   if (fixture.winterCard)
     return [
-      { index: 0, startMs: 0, endMs: 15000, sourceStartMs: 852000, text: line },
+      {
+        index: 0,
+        startMs: 1000,
+        endMs: 9500,
+        sourceStartMs: 852000,
+        text: line,
+      },
     ];
   if (passages)
     return [

@@ -1,7 +1,6 @@
 import SearchField from "./SearchField";
 import ShowCard from "./ShowCard";
 import { episodeCountLabel } from "../lib/format";
-import { languageLabel } from "./languageLabel";
 import { useReadingSummaries } from "../lib/useReadingSummaries";
 import { latestEpisodeReadings } from "../lib/episodeReading";
 import { readingProgress } from "./useEpisodeReading";
@@ -19,7 +18,8 @@ import Icon from "./Icon";
 import { needsDesktopForRelisten, type ShowEntry } from "../lib/showLibrary";
 import { useAudioSync } from "../lib/audioSyncSettings";
 
-import { librarySearchKey } from "../lib/librarySearch";
+import type { LibraryEpisode } from "../lib/driveLibrary";
+import { filterShows, librarySearchKey } from "../lib/librarySearch";
 
 export type ShowSearch = [query: string, setQuery: (value: string) => void];
 interface Props {
@@ -29,7 +29,7 @@ interface Props {
 
 /** Paged shows in the current study language. */
 export default function RelistenPage({ onOpenShow, search }: Props) {
-  const { key, shows, loading, unwired, error, load, busy, more } =
+  const { key, shows, episodes, loading, unwired, error, load, busy, more } =
     useRelistenCatalog();
   const audioSync = useAudioSync();
 
@@ -50,11 +50,7 @@ export default function RelistenPage({ onOpenShow, search }: Props) {
       places.set(b.source.showKey, b);
   }
   const needle = librarySearchKey(search[0]);
-  const visible = shows.filter((show) =>
-    librarySearchKey(show.label + " " + (show.cover.title ?? "")).includes(
-      needle,
-    ),
-  );
+  const visible = filterShows(shows, episodes, needle);
   const tail = (
     <>
       {error && !shows.length ? (
@@ -116,15 +112,13 @@ export default function RelistenPage({ onOpenShow, search }: Props) {
             name: show.label,
             lang,
             description:
-              (more || error
-                ? ""
-                : episodeCountLabel(show.episodeCount) + " · ") +
-              languageLabel(lang),
+              more || error ? "" : episodeCountLabel(show.episodeCount),
             progress: readingProgress(places.get(show.key)),
             image: i % 2 ? "Market" : "Harbor",
             cover: (
               <ShowArtwork
                 coast
+                jacket
                 showKey={show.key}
                 title={show.label}
                 captureId={show.cover.captureId}
@@ -199,12 +193,7 @@ function ShowShelfTail({
 
 function Empty({ children }: { children: React.ReactNode }) {
   return (
-    <div
-      className={
-        "rounded-card border border-dashed border-border bg-surface p-8 " +
-        "text-center text-[15px] text-muted"
-      }
-    >
+    <div role="status" className="gallery-message">
       {children}
     </div>
   );
@@ -212,19 +201,19 @@ function Empty({ children }: { children: React.ReactNode }) {
 
 export function ShowShelf({
   shows,
+  episodes = [],
   search: [query, setQuery],
   onOpen,
   partial = false,
 }: {
   shows: ShowEntry[];
+  episodes?: LibraryEpisode[];
   search: ShowSearch;
   onOpen(key: string): void;
   partial?: boolean;
 }) {
   const needle = librarySearchKey(query);
-  const visible = shows.filter((show) =>
-    librarySearchKey(show.label).includes(needle),
-  );
+  const visible = filterShows(shows, episodes, needle);
   return (
     <div className="show-shelf">
       {(partial || shows.length > 1 || query) && (
@@ -244,6 +233,7 @@ export function ShowShelf({
           <li key={show.key}>
             <ShowTile
               show={show}
+              jacket
               partial={partial}
               onOpen={() => onOpen(show.key)}
             />
@@ -263,8 +253,10 @@ export function ShowShelf({
 export function ShowTile({
   show,
   onOpen,
+  jacket = false,
   partial = false,
 }: {
+  jacket?: boolean;
   show: ShowEntry;
   onOpen(): void;
   partial?: boolean;
@@ -276,6 +268,8 @@ export function ShowTile({
       description={partial ? undefined : episodeCountLabel(show.episodeCount)}
       artwork={
         <ShowArtwork
+          coast={jacket}
+          jacket={jacket}
           showKey={show.key}
           title={show.label}
           captureId={show.cover.captureId}

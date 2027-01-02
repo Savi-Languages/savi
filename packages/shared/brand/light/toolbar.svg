@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" fill="currentColor" role="img" aria-label="Soak">
+<g transform="translate(4 4) scale(1 1)" >
+<g transform="" class="signature">
+<g transform="" class="north">
+<defs>
+<clipPath id="m4">
+<path d="M-14 70L3 68C41 65 72 39.5 117 54.5L136 64V-110H-60Z" transform="translate(0 -12)"/>
+</clipPath>
+</defs>
+<g transform="" clip-path="url(#m4)">
+<path d="M10 63C9 30 30 11 59 11C86 11 104 29 109 58" stroke="#0B325E" fill="none" stroke-linecap="round" stroke-width="17"/>
+<path d="M22 91C32 77 34 71 34 56C34 25 84 26 85 58Q85 83 96 92" stroke="#0B325E" fill="none" stroke-linecap="round" stroke-width="16"/>
+<path d="M45 107Q61 86 60 59" stroke="#0B325E" fill="none" stroke-linecap="round" stroke-width="14"/>
+</g>
+</g>
+<g transform="" class="south">
+<g transform="" class="sound s0" data-x="18" data-y="89" data-end="92" data-w="15.8">
+<path d="M18 89V92" stroke="#076BEE" fill="none" stroke-linecap="round" stroke-width="15.8"/>
+</g>
+<g transform="" class="sound s1" data-x="39" data-y="83" data-end="108.3" data-w="15.8">
+<path d="M39 83V108.3" stroke="#076BEE" fill="none" stroke-linecap="round" stroke-width="15.8"/>
+</g>
+<g transform="" class="sound s2" data-x="60" data-y="76" data-end="106" data-w="15.8">
+<path d="M60 76V106" stroke="#076BEE" fill="none" stroke-linecap="round" stroke-width="15.8"/>
+</g>
+<g transform="" class="sound s3" data-x="81" data-y="71" data-end="97" data-w="15.8">
+<path d="M81 71V97" stroke="#076BEE" fill="none" stroke-linecap="round" stroke-width="15.8"/>
+</g>
+<g transform="" class="sound s4" data-x="102" data-y="74" data-end="80.8" data-w="15.8">
+<path d="M102 74V80.8" stroke="#076BEE" fill="none" stroke-linecap="round" stroke-width="15.8"/>
+</g>
+</g>
+<g transform="" class="crest">
+<path d="M3 68C41 65 72 39.5 117 54.5" stroke="#076BEE" fill="none" stroke-linecap="round" stroke-width="12.6"/>
+</g>
+</g>
+</g>
+</svg>

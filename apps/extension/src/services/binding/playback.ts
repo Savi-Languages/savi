@@ -1,4 +1,4 @@
-import { AutoPausePreference, PlayMode, IndexedSubtitleModel } from '@/lib';
+import { AutoPausePreference, PlayMode, IndexedSubtitleModel, SubtitleModel } from '@/lib';
 import PlayModeManager from '@/player/services/play-mode-manager';
 import { isTrackSeekable } from '@/lib/settings';
 import { SubtitleSlice } from '@/lib/subtitle-collection';
@@ -40,7 +40,7 @@ function disablePlayMode(binding: VideoBinding, mode: PlayMode, newModes: Set<Pl
                         return;
                     }
                     binding._resetPendingAutoRepeatTargetTimestamp();
-                    binding.seek(subtitle.start / 1000);
+                    repeatSubtitle(binding, subtitle);
                 };
             } else {
                 binding.subtitleController.autoPauseContext.onWillStopShowing = undefined;
@@ -60,6 +60,8 @@ function disablePlayMode(binding: VideoBinding, mode: PlayMode, newModes: Set<Pl
             if (showNotif) binding.subtitleController.notification('info.disabledFastForwardPlayback');
             break;
         case PlayMode.repeat:
+            binding._resetPendingAutoRepeatTargetTimestamp();
+            binding.subtitleController.autoPauseContext.clear();
             if (newModes.has(PlayMode.autoPause)) {
                 binding.subtitleController.autoPauseContext.onWillStopShowing = () => {
                     if (binding.recordingMedia || binding.autoPausePreference !== AutoPausePreference.atEnd) {
@@ -105,10 +107,11 @@ function enablePlayMode(binding: VideoBinding, mode: PlayMode) {
 
                     binding._resetPendingAutoRepeatTargetTimestamp();
                     if (shouldRepeat) {
-                        binding._pendingAutoRepeatTargetTimestamp = subtitle.start / 1000;
+                        binding._pendingAutoRepeatTargetTimestamp =
+                            binding.subtitleController.autoPauseContext.repeatStart(subtitle) / 1000;
                     }
                 } else if (shouldRepeat) {
-                    binding.seek(subtitle.start / 1000);
+                    repeatSubtitle(binding, subtitle);
                 }
             };
             binding.subtitleController.notification('info.enabledAutoPause');
@@ -186,9 +189,10 @@ function enablePlayMode(binding: VideoBinding, mode: PlayMode) {
 
                 if (shouldAutoPause) {
                     binding.pause();
-                    binding._pendingAutoRepeatTargetTimestamp = subtitle.start / 1000;
+                    binding._pendingAutoRepeatTargetTimestamp =
+                        binding.subtitleController.autoPauseContext.repeatStart(subtitle) / 1000;
                 } else {
-                    binding.seek(subtitle.start / 1000);
+                    repeatSubtitle(binding, subtitle);
                 }
             };
 
@@ -202,7 +206,14 @@ function enablePlayMode(binding: VideoBinding, mode: PlayMode) {
     }
 }
 
+function repeatSubtitle(binding: VideoBinding, subtitle: SubtitleModel) {
+    const ended = binding.video.ended;
+    binding.seek(binding.subtitleController.autoPauseContext.repeatStart(subtitle) / 1000);
+    if (ended) void binding.play(true);
+}
+
 export function seek(binding: VideoBinding, timestamp: number) {
+    binding.subtitleController.autoPauseContext.seekTo(timestamp * 1000);
     if (netflix) {
         document.dispatchEvent(
             new CustomEvent('asbplayer-netflix-seek', {

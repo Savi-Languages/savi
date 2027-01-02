@@ -1,0 +1,287 @@
+/* The cue and study tracks stay put as playback and annotations change. */
+.reading-reader[data-mode="read"] .reading-paper .reading-passage {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--coast-control);
+  grid-template-areas: "text study";
+  align-items: start;
+  gap: 0;
+  padding: 10px 0 10px 16px;
+  border-radius: 21px;
+  min-height: var(--coast-control);
+}
+.reading-reader[data-mode="read"] .reading-paper[data-timed] .reading-passage {
+  grid-template-columns: var(--coast-control) minmax(0, 1fr) var(
+      --coast-control
+    );
+  grid-template-areas: "cue text study";
+  padding-inline: 0;
+}
+.reading-reader[data-mode="read"] .reading-paper .reading-passage.is-active {
+  background: var(--coast-wash);
+  color: var(--coast-ink);
+}
+.reading-reader .reading-paper .reading-passage > p {
+  min-width: 0;
+  grid-area: text;
+}
+.reading-reader[data-mode="read"] .reading-paper .reading-passage > button {
+  display: grid;
+  position: static;
+  place-items: center;
+  align-self: start;
+  justify-self: center;
+  width: var(--coast-control);
+  height: var(--coast-control);
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  opacity: 1;
+  background: transparent;
+  border: none;
+  border-radius: 50%;
+  color: var(--coast-muted);
+}
+.reading-reader .reading-passage > .reading-study {
+  grid-area: study;
+}
+.reading-reader .reading-passage > .reading-cue {
+  grid-area: cue;
+}
+.reading-reader[data-mode] .reading-passage > .reading-cue svg {
+  width: 28px;
+  height: 28px;
+  padding: 7px 6px 7px 8px;
+  color: var(--coast-muted);
+  background: var(--coast-soft);
+  border-radius: 50%;
+}
+.reading-reader[data-mode]
+  .reading-passage:is(.is-active, :hover)
+  > .reading-cue
+  svg {
+  color: var(--coast-focus);
+  background: var(--coast-surface);
+}
+.reading-reader[data-mode] .reading-passage[data-playing] > .reading-cue svg {
+  padding: 5px;
+  background: var(--coast-accent);
+  color: var(--coast-on-accent);
+}
+.reading-reader[data-mode] .reading-passage[data-bookmarked] .reading-study svg,
+.reading-reader .book-title button[aria-pressed="true"] svg {
+  fill: var(--coast-focus);
+  color: var(--coast-focus);
+}
+.reading-reader .reading-passage .reading-study svg {
+  width: 18px;
+  height: 18px;
+}
+.reading-reader .reading-passage > .reading-passage-translation {
+  grid-column: text;
+}
+.reading-reader[data-mode] .reader-timeline {
+  color: var(--coast-muted);
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+  font-weight: 530;
+}
+.reading-reader[data-mode] .reader-transport .reader-playback-menu {
+  border-radius: var(--coast-choice-radius);
+  background: var(--coast-soft);
+  min-width: var(--coast-control);
+  min-height: var(--coast-control);
+  padding: 4px 8px;
+  color: var(--coast-ink);
+}
+.reading-reader[data-mode="listen"] .reading-audio-bar {
+  padding: 0 clamp(20px, 7cqw, 40px) max(12px, env(safe-area-inset-bottom));
+}
+.reading-reader[data-mode="listen"] .reader-transport > button {
+  min-width: var(--coast-control);
+  min-height: var(--coast-control);
+  border-radius: var(--coast-choice-radius);
+}
+.reading-reader .reader-episodes {
+  padding-inline: 2px;
+  border-radius: var(--coast-choice-radius);
+  background: var(--coast-soft);
+}
+.reading-reader .reader-queue-tools {
+  padding: 4px clamp(10px, 4cqw, 18px);
+}
+.reading-reader .reader-episodes .episode-position {
+  color: var(--coast-ink);
+  font-weight: 580;
+}
+.reader-cover .home-jacket .coast-cover-placeholder,
+.book-record .home-jacket .coast-cover-placeholder {
+  display: none;
+}
+.reading-reader .book-listen .book-record {
+  background: var(--coast-wash);
+  margin-block: clamp(9px, 2.5dvh, 26px) clamp(22px, 4dvh, 40px);
+  box-shadow:
+    0 0 0 7px var(--coast-surface),
+    0 0 0 8px var(--coast-line),
+    var(--coast-vinyl-shadow);
+}
+.book-record > div .home-jacket svg {
+  width: 100%;
+  height: 100%;
+}
+.book-record > div::before {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  inset: 24%;
+  border-radius: 50%;
+  border: 1px solid var(--coast-vinyl-edge);
+  box-shadow: var(--coast-vinyl-grooves);
+  z-index: 1;
+}
+.book-record .record-play {
+  z-index: 2;
+}
+.reading-reader .record-caption {
+  max-width: 600px;
+  margin: 0 auto;
+}
+.reading-reader .record-caption h1 {
+  text-wrap: balance;
+  font-size: clamp(22px, 6.3cqw, 30px);
+}
+.playback-screen[data-mode] .book-listen > button,
+.reading-reader .coast-listen-copy {
+  display: block;
+  margin: clamp(18px, 4dvh, 38px) auto 0;
+  width: 100%;
+  max-width: 548px;
+  padding: 14px clamp(12px, 4cqw, 24px);
+  background: var(--coast-soft);
+  border-radius: 22px;
+  text-align: center;
+}
+.playback-screen[data-mode] .book-listen > button,
+.coast-listen-copy > p {
+  color: var(--coast-ink);
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+  font:
+    570 clamp(19px, 5.6cqw, 25px)/1.85 "Yu Mincho",
+    serif;
+}
+.coast-listen-copy > p {
+  margin: 0;
+}
+@container (min-width: 880px) {
+  .reading-reader[data-mode] .book-head {
+    width: min(100%, 760px);
+    margin-inline: auto;
+  }
+  .reading-reader .book-listen {
+    width: min(100%, 1040px);
+    margin-inline: auto;
+    display: grid;
+    grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+    align-content: safe center;
+    gap: 0 clamp(36px, 6cqw, 78px);
+    align-items: center;
+    text-align: start;
+  }
+  .reading-reader .book-listen .book-record {
+    grid-row: 1 / span 2;
+    width: min(100%, 44dvh, 370px);
+    margin: 14px auto;
+  }
+  .reading-reader .book-listen .record-caption {
+    align-self: end;
+    margin: 0;
+  }
+  .reading-reader .book-listen > :is(button, .coast-listen-copy) {
+    align-self: start;
+    text-align: start;
+    margin-top: 24px;
+  }
+}
+@media (max-height: 780px) {
+  .reading-reader .book-listen .book-record {
+    width: min(58cqw, 26dvh);
+    margin-block: 9px 20px;
+  }
+  .reading-reader .book-listen > :is(button, .coast-listen-copy) {
+    margin-top: 12px;
+    padding-block: 8px;
+  }
+}
+@media (min-height: 831px) and (max-height: 940px) {
+  @container (max-width: 879px) {
+    .playback-screen.reading-reader .book-listen .book-record {
+      width: min(65cqw, 31dvh);
+      margin-block: 12px 24px;
+    }
+    .playback-screen.reading-reader .book-listen .coast-listen-copy {
+      margin-top: 20px;
+    }
+  }
+}
+/* Leave room for the queue and the sentence action on short phones. */
+@media (min-height: 521px) and (max-height: 830px) {
+  .playback-screen.reading-reader .book-listen .book-record {
+    width: min(56cqw, clamp(94px, 100dvh - 548px, 27dvh));
+    margin-block: 5px 18px;
+  }
+  .playback-screen.reading-reader .book-listen .coast-listen-copy {
+    margin-top: 12px;
+    padding-block: 8px;
+  }
+  .playback-screen.reading-reader .record-caption h1 {
+    font-size: 20px;
+    line-height: 1.3;
+  }
+}
+@media (max-height: 620px) and (min-height: 521px) {
+  .reading-reader .book-listen .book-record {
+    width: 105px;
+  }
+  .reading-reader[data-mode="listen"] .reader-transport {
+    row-gap: 0;
+  }
+}
+@media (max-height: 520px) {
+  .reading-reader .book-listen {
+    display: grid;
+    grid-template-columns: 24% minmax(0, 1fr);
+    gap: 8px 24px;
+    align-items: center;
+  }
+  .reading-reader .book-listen .book-record {
+    grid-row: 1 / span 2;
+    width: min(100%, 108px);
+    margin: 10px auto;
+  }
+  .reading-reader .record-caption h1 {
+    font-size: 18px;
+  }
+  .reading-reader .book-listen > :is(button, .coast-listen-copy) {
+    margin-top: 0;
+  }
+  .reading-reader[data-mode="listen"] .reader-transport {
+    grid-template-columns: 48px 54px 54px 48px;
+    row-gap: 0;
+    padding-bottom: 0;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-reduce-motion]) .reading-reader .reading-passage {
+    transition: background-color 180ms ease;
+  }
+  :root:not([data-reduce-motion]) .book-record .record-play {
+    transition: transform 160ms ease;
+  }
+  .book-record .record-play:active {
+    transform: scale(0.94);
+  }
+}
+[data-reduce-motion] .book-record > div {
+  animation: none;
+}

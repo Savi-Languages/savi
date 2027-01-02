@@ -1,3 +1,4 @@
+import libraryArt from "../../../packages/ui/src/coast/harbor.svg?url";
 import type { ReadingQaFixture } from "./readingFixture";
 import type { ReadingQaRequest } from "./readingRequests";
 export function serveReadingCoast(
@@ -6,6 +7,16 @@ export function serveReadingCoast(
 ): Response | Promise<Response> | undefined {
   const { fixtureOptions, respond, forecast } = fixture;
   const { path, url, method, body } = request;
+  if (fixtureOptions.has("coastGallery") && path === "/v2/posters") {
+    const title = url.searchParams.get("title");
+    const backdropUrl =
+      title === "海辺の手紙"
+        ? libraryArt
+        : title === "町の声"
+          ? "data:image/png;base64,AAAA"
+          : null;
+    return respond({ posterUrl: null, backdropUrl });
+  }
   if (fixtureOptions.has("coastHistory")) {
     if (path === "/v2/history/sessions") return respond({ sessions: [] });
     if (path === "/v2/shows/search") {

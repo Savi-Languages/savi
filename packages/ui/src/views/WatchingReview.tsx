@@ -1,3 +1,4 @@
+import { episodeCaption } from "./review/episodeCaption";
 import {
   WatchingReviewCard,
   primaryButton,
@@ -14,7 +15,6 @@ import "./episodeReview.css";
 import ShowArtwork from "./ShowArtwork";
 import "../coast/grades.css";
 import LoadingLabel from "./LoadingLabel";
-import PageHeader from "./PageHeader";
 import Icon from "./Icon";
 import { CardDisplayOptions } from "./ReviewCardDetails";
 
@@ -101,7 +101,7 @@ export default function WatchingReview({
         "px-3 py-6 sm:px-8 sm:py-8"
       }
     >
-      {session && item ? (
+      {session && item && (
         <header className="study-header">
           <button
             aria-label="Back to episodes"
@@ -110,36 +110,15 @@ export default function WatchingReview({
           >
             <Icon name="back" size={21} />
           </button>
-          <h1 title={session.title}>{session.title}</h1>
+          <h1 title={session.title}>
+            {episodeCaption(session.show, session.title)}
+          </h1>
         </header>
-      ) : (
-        !session && (
-          <PageHeader
-            artwork={
-              show ? (
-                <span className="due-cover" data-coast-art="">
-                  <ShowArtwork coast showKey={show} title={show} />
-                </span>
-              ) : undefined
-            }
-            title={show ?? "Review by show"}
-            backLabel={show ? "Back to shows" : "Back to Review"}
-            onBack={() => (show ? setShow(undefined) : onBack())}
-            backDisabled={busy}
-          />
-        )
       )}
-
       {lastKnown && (
-        <div
-          className={
-            "flex flex-wrap items-center justify-between gap-3 rounded-xl " +
-            "bg-surface-2 p-4 text-sm"
-          }
-        >
+        <div className="study-undo">
           <span role="status">{lastKnown.focus} marked known.</span>
           <button
-            className={secondaryButton}
             disabled={busy}
             onClick={() => void rate("undo_known", lastKnown)}
           >
@@ -163,6 +142,7 @@ export default function WatchingReview({
       )}
 
       <ReviewEpisodeShelf
+        back={onBack}
         size={episodeSize}
         onAdded={refreshAfterAdding}
         lang={lang}
@@ -237,14 +217,16 @@ export default function WatchingReview({
               <div data-coast-art="" aria-hidden="true">
                 <ShowArtwork
                   coast
+                  jacket
                   showKey={session.show}
                   title={session.show}
                 />
               </div>
               <h2>{session.next ? "Set complete" : "Session complete"}</h2>
               <p>
-                {session.title} · {sessionReviewed}{" "}
-                {sessionReviewed === 1 ? "word" : "words"} reviewed
+                {episodeCaption(session.show, session.title)} ·{" "}
+                {sessionReviewed}{" "}
+                {sessionReviewed === 1 ? "word reviewed" : "words reviewed"}
                 {sessionKnown > 0 && <> · {sessionKnown} already known</>}
                 {sessionSkipped > 0 && <> · {sessionSkipped} skipped</>}
               </p>

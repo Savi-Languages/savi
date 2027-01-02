@@ -53,7 +53,12 @@ export default function EpisodeFind({
     [lines, terms, filter, annotations, flags],
   );
   return (
-    <ReadingDialog title="Find in episode" onClose={close} sheet>
+    <ReadingDialog
+      surface="search"
+      title="Find in episode"
+      onClose={close}
+      sheet
+    >
       <div className="coast-episode-find">
         <SearchField
           input={{

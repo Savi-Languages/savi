@@ -237,6 +237,9 @@ export function createReadingQaFixture() {
         });
       });
     }
+    if (fixtureOptions.has("savedLines")) {
+      items.push({ ...item, id: "saved-line", focus: "", meaning: "" });
+    }
     items.push(item, {
       ...item,
       id: "different-language",

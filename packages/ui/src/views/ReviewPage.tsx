@@ -90,20 +90,21 @@ export default function ReviewPage() {
         episodeChoice={
           <button
             className="review-episode-choice"
+            aria-label="Review by episode · All shows"
             onClick={() => {
               if (host && host === legacyHost) prompt(scope);
               else browseEpisodes();
             }}
           >
             <span>
-              Review by episode
+              All shows
               {host && legacyHost === host && (
                 <small className="block text-muted">
                   Download saved reviews to browse by show.
                 </small>
               )}
             </span>
-            <span aria-hidden>›</span>
+            <Icon name="forward" size={17} />
           </button>
         }
         belowSetup={() => (

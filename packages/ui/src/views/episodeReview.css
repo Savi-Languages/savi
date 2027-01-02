@@ -1,154 +1,7 @@
+@import "../coast/review-shelf.css";
 @import "../coast/study-face.css";
-@import "../coast/episode-session.css";
 
-.watching-review[data-review-stage]:not([data-review-stage="session"]) {
-  padding: 8px clamp(20px, 5.83vw, 30px) 36px;
-  color: var(--coast-ink);
-  font-family: DM, system-ui, sans-serif;
-  position: relative;
-  gap: 16px;
-}
-.watching-review[data-review-stage]:not([data-review-stage="session"])
-  > header
-  > div:first-child {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: center;
-  gap: 6px 16px;
-}
-.watching-review[data-review-stage]:not([data-review-stage="session"])
-  > header
-  > div
-  > button {
-  grid-column: 1/-1;
-  justify-self: start;
-  margin-left: -14px;
-}
-.watching-review[data-review-stage="shows"] > header h1 {
-  font-size: clamp(23px, 7.5vw, 32px);
-  font-weight: 700;
-  letter-spacing: -0.045em;
-}
-.watching-review[data-review-stage="shows"] > header > div > div {
-  grid-column: 1/-1;
-  padding-right: 88px;
-}
-.watching-review .due-cover svg {
-  width: 92px;
-  height: 92px;
-  border-radius: 18px;
-  display: block;
-}
-.watching-review .review-shelf-tools {
-  display: flex;
-  gap: 4px;
-  justify-content: end;
-}
-.watching-review[data-review-stage="shows"] .review-shelf-tools {
-  position: absolute;
-  right: 20px;
-  top: 58px;
-}
-.watching-review .review-shelf-tools button {
-  width: 42px;
-  min-height: 44px;
-  border-radius: 50%;
-  color: var(--coast-ink);
-  background: var(--coast-soft);
-}
-.watching-review .review-shelf-tools button[aria-pressed="true"] {
-  color: var(--coast-focus);
-  background: var(--coast-wash);
-}
-.watching-review .review-episode-shelf .pref-find input {
-  border: 0;
-  border-radius: 13px;
-  font-size: 16px;
-  min-height: 46px;
-}
-.watching-review .review-episode-shelf ul {
-  border: 0;
-  background: none;
-  padding: 0;
-  margin: 0;
-  border-radius: 0;
-}
-.watching-review .review-episode-shelf li button {
-  min-height: 84px;
-  text-align: left;
-  gap: 13px;
-  padding: 12px 0;
-}
-.watching-review .review-episode-shelf li button strong {
-  font-size: 16px;
-  font-weight: 620;
-  flex: 1;
-}
-.watching-review .review-episode-shelf li button span:not([aria-hidden]) {
-  flex: 1;
-  min-width: 0;
-}
-.watching-review .review-episode-shelf .due-art svg {
-  width: 67px;
-  height: 62px;
-  display: block;
-  border-radius: 14px;
-}
-.watching-review .review-episode-shelf li button .due-action {
-  font-size: 14px;
-  color: var(--coast-focus);
-  background: var(--coast-wash);
-  font-weight: 600;
-  border-radius: 14px;
-  padding: 10px 16px;
-}
-.watching-review .review-episode-shelf .due-number {
-  font-size: 16px;
-  min-width: 28px;
-  text-align: center;
-}
-.watching-review[data-review-stage="shows"] .review-episode-shelf li + li {
-  border: 0;
-}
-.watching-review[data-review-stage="episodes"]
-  .review-episode-shelf:not([hidden]) {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 10px;
-}
-.watching-review[data-review-stage="episodes"]
-  .review-episode-shelf
-  > :not(.pref-find, .review-shelf-tools) {
-  grid-column: 1/-1;
-}
-.watching-review[data-review-stage="episodes"] .review-shelf-tools {
-  grid-column: 2;
-  grid-row: 1;
-}
-.watching-review[data-review-stage="episodes"] .pref-find {
-  grid-column: 1;
-  grid-row: 1;
-}
-.watching-review .review-episode-shelf li button .due-count {
-  font-size: 13px;
-  background: var(--coast-wash);
-  color: var(--coast-focus);
-  border-radius: 9px;
-  padding: 5px 9px;
-  white-space: nowrap;
-}
-.watching-review .review-episode-shelf li button span:not([aria-hidden]) {
-  overflow-wrap: anywhere;
-}
-@media (max-width: 370px) {
-  .watching-review .review-episode-shelf .due-art svg {
-    width: 48px;
-    height: 48px;
-  }
-  .watching-review .review-episode-shelf li button {
-    gap: 8px;
-  }
-}
+@import "../coast/episode-session.css";
 
 .watching-review section:has(> .due-finish) > [role="progressbar"] {
   display: none;
@@ -221,4 +74,27 @@
 }
 .due-finish button.primary-btn {
   margin-top: 0;
+}
+.coast-shell main:has(.watching-review[data-review-stage="session"]) {
+  scroll-padding-top: 58px;
+  scroll-padding-bottom: calc(98px + env(safe-area-inset-bottom));
+}
+.watching-review .episode-grades::before {
+  content: "";
+  position: absolute;
+  inset: -16px 0 auto;
+  height: 16px;
+  background: linear-gradient(transparent, var(--coast-canvas));
+  pointer-events: none;
+}
+.watching-review
+  [data-revealed="true"]
+  .due-face:not(
+    :has(
+      ~ [data-episode-details] [data-card-section="meaning"],
+      ~ [data-episode-details] [data-card-section="reading"]
+    )
+  ) {
+  border-radius: 23px;
+  padding-bottom: 18px;
 }

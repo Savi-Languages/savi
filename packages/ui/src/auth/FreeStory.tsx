@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { Glyph } from "../coast/studio/Glyph";
+import Icon from "../views/Icon";
+import ReadingDialog from "../views/ReadingDialog";
+import EntryScene from "./EntryScene";
+import "./entry.css";
 import { lines, readings, words } from "./preview/story";
 
 interface Props {
@@ -14,7 +17,6 @@ export default function FreeStory({ back, login }: Props) {
   const [translated, setTranslated] = useState(false);
   const [term, setTerm] = useState("");
   const [error, setError] = useState(false);
-  const sheet = useRef<HTMLDialogElement>(null);
   const audio = useRef<HTMLAudioElement>(null);
   const line = lines[index]!;
   const entry = words[term];
@@ -49,53 +51,59 @@ export default function FreeStory({ back, login }: Props) {
           aria-label="Close preview"
           onClick={back}
         >
-          ×
+          <Icon name="x" size={20} />
         </button>
         <small>Free preview</small>
         <button onClick={login}>Sign in</button>
       </header>
-      <Glyph name="Harbor" />
+      <div className="sample-art">
+        <EntryScene />
+      </div>
       <h1 lang="ja">夕暮れの灯台</h1>
       <header>
         <small>
           LINE {index + 1} OF {lines.length}
         </small>
-        <button onClick={() => setTranslated(!translated)}>
+        <button
+          aria-pressed={translated}
+          onClick={() => setTranslated(!translated)}
+        >
           {translated ? "Hide" : "Show"} translation
         </button>
       </header>
-      <div lang="ja" className="sample-sentence">
-        {line.tokens.map((w, i) => {
-          const data = words[w];
-          return data ? (
-            <button
-              key={i}
-              onClick={() => {
-                audio.current?.pause();
-                setTerm(w);
-                sheet.current?.showModal();
-              }}
-            >
-              <ruby>
-                {w}
-                {data[0] !== w && <rt>{data[0]}</rt>}
-              </ruby>
-            </button>
-          ) : (
-            w
-          );
-        })}
+      <div className="sample-text">
+        <div lang="ja" className="sample-sentence">
+          {line.tokens.map((w, i) => {
+            const data = words[w];
+            return data ? (
+              <button
+                key={i}
+                onClick={() => {
+                  audio.current?.pause();
+                  setTerm(w);
+                }}
+              >
+                <ruby>
+                  {w}
+                  {data[0] !== w && <rt>{data[0]}</rt>}
+                </ruby>
+              </button>
+            ) : (
+              w
+            );
+          })}
+        </div>
+        {translated && <p>{line.en}</p>}
+        <p className="preview-hint">
+          Tap a word to see its meaning and readings.
+        </p>
       </div>
-      {translated && <p>{line.en}</p>}
-      <p className="preview-hint">
-        Tap a word to see its meaning and readings.
-      </p>
       <audio
         ref={audio}
         onPlay={() => setPlaying(true)}
         onPause={() => setPlaying(false)}
         onEnded={() => {
-          if (sheet.current?.open) setPlaying(false);
+          if (term) setPlaying(false);
           else if (index + 1 < lines.length) move(index + 1, true);
           else setPlaying(false);
         }}
@@ -113,7 +121,7 @@ export default function FreeStory({ back, login }: Props) {
           aria-label="Previous line"
           onClick={() => move(index - 1, playing)}
         >
-          ‹
+          <Icon name="skip-back" size={23} />
         </button>
         <button
           className="story-round story-play"
@@ -126,7 +134,7 @@ export default function FreeStory({ back, login }: Props) {
                 : move(index, true)
           }
         >
-          {playing ? "Ⅱ" : <Glyph name="Play" />}
+          <Icon name={playing ? "pause" : "play"} size={30} />
         </button>
         <button
           className="story-round"
@@ -134,39 +142,35 @@ export default function FreeStory({ back, login }: Props) {
           aria-label="Next line"
           onClick={() => move(index + 1, playing)}
         >
-          ›
+          <Icon name="skip-forward" size={23} />
         </button>
       </footer>
-      <dialog
-        ref={sheet}
-        aria-label="Word study"
-        onClose={() => {
-          audio.current?.pause();
-          setTerm("");
-        }}
-      >
-        <header>
-          <h2>Word study</h2>
-          <button
-            className="story-round"
-            aria-label="Close word study"
-            onClick={() => sheet.current?.close()}
-          >
-            ×
-          </button>
-        </header>
-        {entry && (
-          <>
+      {entry && (
+        <ReadingDialog
+          title="word study"
+          heading="Word study"
+          sheet
+          onClose={() => {
+            audio.current?.pause();
+            setTerm("");
+          }}
+          footer={
+            <button className="coast-sheet-done" onClick={login}>
+              Sign in to save words
+            </button>
+          }
+        >
+          <div className="preview-study">
             <div className="sample-term">
-              <h1 lang="ja">
+              <h3 lang="ja">
                 {term} <small>{entry[0]}</small>
-              </h1>
+              </h3>
               <button
                 className="story-round"
                 aria-label={playing ? "Pause sentence" : "Play sentence"}
                 onClick={replaySentence}
               >
-                <Glyph name="Speaker" />
+                <Icon name={playing ? "pause" : "volume"} size={20} />
               </button>
             </div>
             {error && <p role="alert">Sentence audio unavailable.</p>}
@@ -210,12 +214,9 @@ export default function FreeStory({ back, login }: Props) {
             {term === "夕暮れ" && index === 0 && (
               <p>The story begins at the time of day when the light fades.</p>
             )}
-          </>
-        )}
-        <button className="auth-button" onClick={login}>
-          Sign in to save words
-        </button>
-      </dialog>
+          </div>
+        </ReadingDialog>
+      )}
     </section>
   );
 }

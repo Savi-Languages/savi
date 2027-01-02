@@ -10,6 +10,7 @@ import type { ScreenData } from "../../coast/studio/model";
 export function Shows({
   data,
   tools,
+  pilot = false,
   tail,
   books = false,
   empty = false,
@@ -21,6 +22,7 @@ export function Shows({
   empty?: boolean;
   details?: boolean;
   tools?: import("react").ReactNode;
+  pilot?: boolean;
   tail?: import("react").ReactNode;
   query?: string;
   onQuery?: (value: string) => void;
@@ -29,7 +31,11 @@ export function Shows({
   const command = useContext(StudioCommand);
   return (
     <div className="scroll" data-scroll="page:shows">
-      <div className="page moveTarget libraryPage showsHome">
+      <div
+        className={
+          "page moveTarget libraryPage " + (pilot ? "showsHome" : "gallery")
+        }
+      >
         {empty && (
           <button
             type="button"
@@ -59,7 +65,7 @@ export function Shows({
               aria-label="Import"
               title="Import"
             >
-              <Glyph name="Import" />
+              <Glyph name={pilot ? "Import" : "Add"} />
             </button>
           </div>
         </StudioPageHeading>
@@ -81,8 +87,10 @@ export function Shows({
                 value: onQuery ? query : undefined,
                 onChange: onQuery ? (e) => onQuery(e.target.value) : undefined,
                 placeholder: books
-                  ? "Search books and authors"
-                  : "Find a show or episode",
+                  ? "Search books"
+                  : pilot
+                    ? "Find a show or episode"
+                    : "Shows or episodes",
                 autoComplete: "off",
                 spellCheck: false,
               }}
@@ -110,7 +118,9 @@ export function Shows({
           </div>
         )}
         {books ? (
-          <slot />
+          <div className="gallery-books">
+            <slot />
+          </div>
         ) : (
           <div className="results showResults">
             <div className="showGrid">

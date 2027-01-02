@@ -2,6 +2,35 @@
 import { autoFixture, settle, sent, send, id } from './spotify-panel.testFixtures';
 import { SpotifyPanel } from './spotify-panel';
 
+it('pads only the playback of a timed line, including its last syllable', async () => {
+    const f = await autoFixture({ autoCapture: false });
+    f.media.play = jest.fn().mockResolvedValue(undefined);
+    f.media.pause = jest.fn();
+    f.root.querySelector('textarea')!.value = '00:00:01.000 --> 00:00:03.000\n最初';
+    const click = (text: string) =>
+        Array.from(f.root.querySelectorAll('button'))
+            .find((button) => button.textContent === text)!
+            .click();
+    click('Use this text');
+    f.play();
+    await f.advance(4);
+    click('最初');
+    await f.advance(1);
+    click('Replay line');
+    await settle();
+    expect(f.media.currentTime).toBeCloseTo(0.65);
+    document.querySelector('[data-testid="playback-position"]')!.textContent = '0:03';
+    f.media.currentTime = 3.1;
+    jest.advanceTimersByTime(250);
+    await settle();
+    expect(f.media.pause).not.toHaveBeenCalled();
+    f.media.currentTime = 3.25;
+    jest.advanceTimersByTime(250);
+    await settle();
+    expect(f.media.pause).toHaveBeenCalledTimes(1);
+    f.p.stop();
+});
+
 it('follows timed audio, scrolls the transcript on cue changes, and updates after seeks without saving interest', async () => {
     const f = await autoFixture({ autoCapture: false });
     f.root.querySelector('textarea')!.value =

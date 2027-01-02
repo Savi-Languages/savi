@@ -49,7 +49,7 @@ export interface StudyProps {
   tokens: ReadingToken[];
   bookmarked?: boolean;
   onBookmark?: () => void;
-  playClip?: (startMs: number, endMs: number) => Promise<void>;
+  playClip?: (startMs: number, endMs: number, kind?: "word") => Promise<void>;
   onClose: () => void;
   onSaved: (message: string) => void;
   contextReady?: boolean;

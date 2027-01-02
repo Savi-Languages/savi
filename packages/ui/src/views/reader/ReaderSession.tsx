@@ -138,7 +138,7 @@ export function ReaderSession({
   const viewport = useReaderViewport({
     doc,
     initialLocation: initial.progress.sentence,
-    fontSize: listen ? prefs.listenSize : prefs.readSize,
+    fontSize: prefs.readSize,
     hidden: dock?.hidden,
     currentPassage,
     playback,
@@ -252,6 +252,7 @@ export function ReaderSession({
         })
       }
       settingsLabel="Book options"
+      settingsOpen={options}
       onSettings={() => setOptions(true)}
     >
       <MiniPlayer
@@ -396,7 +397,10 @@ export function ReaderSession({
           }
           playClip={
             controller.current
-              ? (start, end) => controller.current!.clip(start, end)
+              ? (start, end, kind) =>
+                  kind === "word"
+                    ? controller.current!.clip(start, end)
+                    : controller.current!.sentenceClip(start, end)
               : undefined
           }
           repository={repository}

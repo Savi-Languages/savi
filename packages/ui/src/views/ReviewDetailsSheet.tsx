@@ -83,22 +83,18 @@ export default function ReviewDetailsSheet({
           close={() => showOptions(false)}
         />
       )}
-      {episode ? (
-        <div className="study-notes">
-          {word && (
-            <div className="study-headword">
-              <h3 lang={lang}>{word}</h3>
-              {display.reading && reading && reading !== word && (
-                <span lang={lang}>{reading}</span>
-              )}
-              {pronunciation}
-            </div>
-          )}
-          {children}
-        </div>
-      ) : (
-        children
-      )}
+      <div className="study-notes">
+        {word && (
+          <div className="study-headword">
+            <h3 lang={lang}>{word}</h3>
+            {display.reading && reading && reading !== word && (
+              <span lang={lang}>{reading}</span>
+            )}
+            {pronunciation}
+          </div>
+        )}
+        {children}
+      </div>
     </ReadingDialog>
   );
 }

@@ -1,3 +1,4 @@
+import { sentenceWindow } from '@savi/shared/sentence-playback';
 import { readSpotifyLines, parseSpotifyText, spotifyIdentity, type SpotifyLine, type SpotifyMedia } from './spotify';
 import { SpotifyReadingSurface } from './spotify-reading';
 import { PauseOnHoverMode } from '@/lib/settings';
@@ -446,9 +447,10 @@ export class SpotifyPanel extends SpotifyPanelPlayback {
     private replay() {
         if (this.selected?.timing !== 'timed' || !this.state.media) return;
         try {
-            this.replayUntil = { id: this.state.identity!.id, end: this.selected.end! };
             const media = this.state.media;
-            const start = this.selected.start! / 1000;
+            const span = sentenceWindow(this.selected.start!, this.selected.end!, media.duration * 1000);
+            this.replayUntil = { id: this.state.identity!.id, end: span.endMs };
+            const start = span.startMs / 1000;
             if (!media.replay) media.currentTime = start;
             void (media.replay ? media.replay(start) : media.play()).catch(() =>
                 this.notice('Spotify could not replay. Use its playback controls.')

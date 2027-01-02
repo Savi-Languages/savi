@@ -1,0 +1,87 @@
+.stats-landscape {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 5px;
+  width: 100%;
+  min-height: 156px;
+  padding: 20px;
+  border-radius: 24px;
+  overflow: hidden;
+  background: var(--coast-soft);
+  color: var(--coast-ink);
+  text-align: start;
+  font-size: 14px;
+  font-weight: 600;
+}
+.stats-scene {
+  position: absolute;
+  bottom: 0;
+  right: 0;
+  width: min(66%, 236px);
+  height: 100%;
+  z-index: -1;
+  mask-image: linear-gradient(90deg, transparent 8%, black 56%);
+}
+.scene-night,
+:is([data-theme="dark"], [data-coast="dark"]) .scene-day {
+  display: none;
+}
+:is([data-theme="dark"], [data-coast="dark"]) .scene-night {
+  display: initial;
+}
+.stats-landscape strong {
+  font-size: clamp(34px, 10vw, 42px);
+  font-weight: 730;
+  letter-spacing: -0.05em;
+  line-height: 1.1;
+  overflow-wrap: anywhere;
+  max-width: 75%;
+}
+.stats-landscape .practice-week {
+  display: flex;
+  gap: 4px;
+  margin-top: 7px;
+}
+.stats-landscape strong[data-long="true"] {
+  font-size: clamp(26px, 7vw, 32px);
+}
+.practice-week > span {
+  display: grid;
+  justify-items: center;
+  gap: 5px;
+}
+.practice-week small {
+  font-size: 11px;
+  line-height: 1.2;
+  font-weight: 610;
+}
+.practice-week [aria-current="date"] small {
+  font-weight: 800;
+}
+.practice-week [aria-current="date"] i {
+  outline: 1.5px solid var(--coast-focus);
+  outline-offset: 1px;
+}
+.practice-week i {
+  display: grid;
+  place-items: center;
+  width: clamp(15px, 4.4vw, 20px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--coast-canvas);
+  border: 1px solid var(--coast-line);
+}
+.practice-week .practiced {
+  color: var(--coast-on-accent);
+  background: var(--coast-accent);
+  border-color: transparent;
+}
+.practice-week .practiced .ic {
+  width: 75%;
+  height: 75%;
+  stroke-width: 3;
+}

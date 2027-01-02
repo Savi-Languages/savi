@@ -62,18 +62,29 @@ export function serveReviewSettings(
   }
   if (/^\/v2\/review\/[^/]+\/overview$/.test(path)) {
     const start = Number(url.searchParams.get("reviewedSinceMs"));
-    return respond({
+    const hold = new URLSearchParams(location.search).has("holdOverview");
+    const result = respond({
       histogram: [
         { binMin: 0, binMax: 0.5, count: 5 },
         { binMin: 0.5, binMax: 1, count: 2 },
       ],
       reviewedSince:
         start <= morningReview && morningReview <= Date.now() ? 2 : 0,
-      backlogSize: coastReview || flashcardLibrary ? fixtureCardCount : 2,
+      backlogSize: hold
+        ? 12345
+        : coastReview || flashcardLibrary
+          ? fixtureCardCount
+          : 2,
       throughputPerDay: 2,
       throughputIsDefault: false,
       generatedAt: Date.now(),
     });
+    if (!hold) return result;
+    return new Promise<Response>((resolve) =>
+      document.addEventListener("qa-overview", () => resolve(result), {
+        once: true,
+      }),
+    );
   }
   if (path === "/v2/settings")
     return respond({

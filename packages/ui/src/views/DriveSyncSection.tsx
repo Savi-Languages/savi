@@ -5,6 +5,7 @@ import { DriveConfirmationActions } from "./DriveConfirmationActions";
 import { DefinitionList } from "./DefinitionRow";
 import type { ReactNode } from "react";
 import ReadingDialog from "./ReadingDialog";
+import CoastInlet from "./CoastInlet";
 import PreferenceSwitch from "./PreferenceSwitch";
 import "../coast/drive.css";
 import LoadingLabel from "./LoadingLabel";
@@ -134,10 +135,11 @@ export default function DriveSyncSection({
     <div className="field drive-sync">
       {!connected && !pending ? (
         <section className="drive-start">
-          <div>
-            <Icon name="cloud" />
+          <div className="inlet-panel service-intro">
+            <CoastInlet subject="cloud" />
             <span>
-              Connect your Drive<small>Listen on your other devices.</small>
+              Listen offline
+              <small>Bring your recordings from Google Drive.</small>
             </span>
           </div>
           <button
@@ -157,7 +159,7 @@ export default function DriveSyncSection({
         </section>
       ) : (
         <PreferenceSwitch
-          className="settings-toggle"
+          className="settings-toggle drive-switch"
           inputId="drive-sync-toggle"
           role="checkbox"
           checked={settings.enabled}

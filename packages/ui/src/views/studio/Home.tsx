@@ -1,178 +1,205 @@
-import {
-  StudioLanguageButton,
-  StudioPageHeading,
-} from "../../coast/studio/PageHeading";
-import ShortcutRow from "../../coast/studio/ShortcutRow";
-import BookCover from "../BookCover";
+import Wordmark from "../../brand/Wordmark";
 import { Glyph } from "../../coast/studio/Glyph";
 import type { ScreenData } from "../../coast/studio/model";
-export function Home({
-  data,
+import { HomeCover } from "./HomeCover";
+
+type HomeData = Pick<
+  ScreenData,
+  "resume" | "next" | "ready" | "language" | "lang"
+>;
+type HomeProps = {
+  data: HomeData;
+  minutes?: number;
+  state?: "loading" | "empty" | "error" | "ready";
+};
+
+function HomeTools({
+  language,
   minutes,
 }: {
+  language: string;
   minutes?: number;
-  data: Pick<ScreenData, "resume" | "next" | "ready" | "language" | "lang">;
 }) {
   return (
-    <>
-      <div className="flex toptools">
+    <header className="home-tools">
+      <h1 aria-label="Home">
         <button
           type="button"
           className="brand"
-          data-command="root:home"
           aria-label="Soak home"
+          data-command="root:home"
         >
-          <Glyph name="Logo" />
-          soak
+          <Wordmark />
         </button>
-        <div className="grow"></div>
-        <button
-          type="button"
-          className="ib "
-          data-command="go:find"
-          aria-label="Search"
-          title="Search"
-        >
-          <Glyph name="Find" />
-        </button>
-        <button
-          type="button"
-          className="ib primary"
-          data-command="go:add"
-          aria-label="Import"
-          title="Import"
-        >
-          <Glyph name="Add" />
-        </button>
-      </div>
-      <div className="scroll" data-scroll="page:home">
-        <div className="page moveTarget homePage">
-          <StudioPageHeading title="Home">
-            <StudioLanguageButton language={data.language} />
-          </StudioPageHeading>
-          <section className="today-summary">
-            <div className="subhead">
-              <h2>Today</h2>
-              <button className="link" data-command="statsView:stats">
-                Stats
-                <Glyph name="Chevron" />
-              </button>
-            </div>
-            <button className="today-line" data-command="statsView:stats">
-              <Glyph name="Speaker" />
-              Listening
-              <strong>
-                {minutes === undefined ? "View time" : minutes + " min"}
-              </strong>
-            </button>
-          </section>
-          <section className="today-links">
-            <h2>Quick access</h2>
-            <ShortcutRow command="root:shows" art={<Glyph name="Library" />}>
-              Shows
-            </ShortcutRow>
-            <ShortcutRow command="shelf:books" art={<Glyph name="Read" />}>
-              Books
-            </ShortcutRow>
-            <ShortcutRow
-              command="statsView:vocabulary"
-              art={<Glyph name="Study" />}
-            >
-              Vocabulary
-            </ShortcutRow>
-          </section>
+      </h1>
+      <button
+        type="button"
+        className="home-language"
+        data-command="go:language"
+        title={language}
+      >
+        <span>{language}</span>
+        <Glyph name="Expand" />
+      </button>
+      <button
+        type="button"
+        className="home-search"
+        data-command="go:find"
+        aria-label="Search"
+      >
+        <Glyph name="Find" />
+      </button>
+      <button
+        type="button"
+        className="home-add"
+        data-command="go:add"
+        aria-label="Import"
+      >
+        <Glyph name="Add" />
+      </button>
+      <button
+        type="button"
+        className="home-today"
+        data-command="statsView:stats"
+      >
+        <Glyph name="Speaker" />
+        {minutes === undefined ? "Listening time" : minutes + " min today"}
+      </button>
+    </header>
+  );
+}
 
+function Story({ data }: { data: HomeData }) {
+  const { resume, lang } = data;
+  const { title, series, label, time, progress } = resume;
+  return (
+    <button
+      type="button"
+      className="continueHero"
+      data-command="resumeEpisode:0"
+      aria-label={[label, title, series, time].filter(Boolean).join(" ")}
+    >
+      <span className="heroart" aria-hidden="true">
+        <HomeCover entry={resume} />
+      </span>
+      <span className="story-copy">
+        {series && <span className="story-series">{series}</span>}
+        <strong lang={lang}>{title}</strong>
+        <span className="story-actions">
+          <span className="story-go">
+            <Glyph name="Read" />
+            {label === "Start reading" ? "Start" : "Continue"}
+          </span>
+          <span className="story-position">
+            <span
+              className="story-track"
+              role="progressbar"
+              aria-label="Reading progress"
+              aria-valuenow={progress}
+            >
+              <i style={{ width: progress + "%" }} />
+            </span>
+            <small>{time}</small>
+          </span>
+        </span>
+      </span>
+    </button>
+  );
+}
+
+function LibraryIntro({ state, data }: HomeProps) {
+  if (state === "loading") {
+    return (
+      <div
+        className="home-opening"
+        role="status"
+        aria-label={data.resume.title}
+      >
+        {data.resume.cover}
+      </div>
+    );
+  }
+  return (
+    <button type="button" className="home-intro" data-command="root:shows">
+      <strong>{data.resume.title}</strong>
+      <span>
+        {data.resume.series}
+        <Glyph name="Next" />
+      </span>
+    </button>
+  );
+}
+
+function Queue({ data }: { data: HomeData }) {
+  return (
+    <section className="home-shelf" aria-label="Up next">
+      <h2>Up next</h2>
+      <div className="home-queue">
+        {data.next.map((entry, i) => (
+          <button
+            key={i}
+            type="button"
+            data-command={"next:" + i}
+            aria-label={[entry.title, entry.series, entry.time]
+              .filter(Boolean)
+              .join(" ")}
+          >
+            <span className="home-thumbnail" aria-hidden="true">
+              <HomeCover entry={entry} />
+            </span>
+            <span className="home-caption">
+              <strong lang={data.lang}>{entry.title}</strong>
+              <small>{entry.series || entry.time}</small>
+            </span>
+          </button>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+export function Home({ data, minutes, state = "ready" }: HomeProps) {
+  return (
+    <div className="scroll home-scroll" data-scroll="page:home">
+      <div className="home-layout">
+        <HomeTools language={data.language} minutes={minutes} />
+        <div className="home-current">
+          {state === "ready" ? (
+            <Story data={data} />
+          ) : (
+            <LibraryIntro state={state} data={data} />
+          )}
           <button
             type="button"
-            className="continueHero coast-feature"
-            data-command="resumeEpisode:0"
-            aria-label={[
-              data.resume.label,
-              data.resume.title,
-              data.resume.series,
-              data.resume.time,
-            ].join(" ")}
+            className="home-review"
+            data-command="go:review"
           >
-            <span className="heroButton">
-              <span className="art heroart" data-art="0" aria-hidden="true">
-                {data.resume.cover ?? <BookCover {...data.resume} />}
-              </span>
-              <span
-                className="meter "
-                role="progressbar"
-                aria-label="Episode progress"
-                aria-valuenow={data.resume.progress}
-              >
-                <i style={{ width: data.resume.progress + "%" }}></i>
-              </span>
-            </span>
-            <span className="resumeSummary">
-              <span>
-                <Glyph name="Read" />
-                {data.resume.label}
-              </span>
-              <small>{data.resume.time}</small>
-            </span>
-            <span className="continueInfo">
-              <span className="continueCopy">
-                <strong className="mincho">
-                  <span lang={data.lang ?? "ja"} className="">
-                    {data.resume.title}
-                  </span>
-                </strong>
-                <span>
-                  <span lang={data.lang ?? "ja"} className="">
-                    {data.resume.series}
-                  </span>
-                </span>
-              </span>
-              <Glyph name="ArrowRight" />
-            </span>
-          </button>
-          <button type="button" className="reviewmini" data-command="go:review">
-            <span className="paperPair">
+            <span className="home-cards">
               <Glyph name="Deck" />
             </span>
-            <span className="itemtext">
-              <strong>{data.ready}</strong>
-              <span>Review in context</span>
-            </span>
-            <Glyph name="Next" />
+            <strong>Review</strong>
+            <span className="home-due">{data.ready}</span>
+            <Glyph name="Chevron" />
           </button>
-          <section className="nextShelf">
-            <div className="subhead ">
-              <h2>{data.next.length ? "Up next" : "Library"}</h2>
-              <button type="button" className="link " data-command="root:shows">
-                {data.next.length ? "Library" : "Browse"}
-                <Glyph name="Chevron" />
-              </button>
-            </div>
-            <div className="group borderless">
-              {data.next.map((entry, i) => (
-                <button
-                  key={i}
-                  type="button"
-                  className="item flat"
-                  data-command={"next:" + i}
-                >
-                  <span className="art thumb" aria-hidden="true">
-                    {entry.cover ?? <BookCover {...entry} />}
-                  </span>
-                  <span className="itemtext">
-                    <strong>
-                      <span lang={data.lang ?? "ja"}>{entry.title}</span>
-                    </strong>
-                    <span>
-                      <span lang={data.lang ?? "ja"}>{entry.series}</span>
-                    </span>
-                  </span>
-                  <small className="nextDuration">{entry.time}</small>
-                </button>
-              ))}
-            </div>
-          </section>
+        </div>
+        <div className="home-more">
+          {data.next.length > 0 && <Queue data={data} />}
+          <nav className="home-shortcuts" aria-label="Quick access">
+            <button type="button" data-command="root:shows">
+              <Glyph name="Library" />
+              Shows
+            </button>
+            <button type="button" data-command="shelf:books">
+              <Glyph name="Read" />
+              Books
+            </button>
+            <button type="button" data-command="statsView:vocabulary">
+              <Glyph name="Study" />
+              Vocabulary
+            </button>
+          </nav>
         </div>
       </div>
-    </>
+    </div>
   );
 }

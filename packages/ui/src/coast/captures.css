@@ -25,7 +25,7 @@
   border: none;
   color: inherit;
   padding: 0;
-  min-height: 42px;
+  min-height: 48px;
   font: inherit;
   cursor: pointer;
 }
@@ -34,7 +34,7 @@
   cursor: default;
 }
 .capture-main > button:first-child {
-  width: 42px;
+  width: 48px;
   margin-left: -12px;
 }
 .capture-title,
@@ -53,7 +53,7 @@
 }
 .capture-title h1 + button {
   border-radius: 50%;
-  width: 42px;
+  width: 48px;
   background: var(--coast-soft);
   margin: -10px -6px 0 0;
 }
@@ -70,6 +70,9 @@
   color: var(--coast-focus);
 }
 .capture-total {
+  border-radius: 20px;
+  background: var(--coast-wash);
+  padding: 16px;
   font-size: 14px;
   color: var(--coast-muted);
   margin: 0 0 18px;
@@ -125,6 +128,8 @@
   margin-bottom: 10px;
 }
 .capture-controls button.capture-play {
+  overflow-wrap: anywhere;
+  text-align: left;
   flex: 1;
   min-width: 0;
   align-items: flex-start;
@@ -143,10 +148,14 @@
 }
 .capture-controls .take-reorder {
   gap: 0;
+  background: var(--coast-soft);
+  color: var(--coast-focus);
+  border-radius: 28px;
 }
 .capture-controls .mini-btn {
-  min-width: 34px;
+  min-width: 44px;
   font-size: 18px;
+  border-radius: 24px;
 }
 .capture-controls .mini-btn.danger {
   color: var(--coast-danger);
@@ -300,4 +309,14 @@ dialog.reading-dialog.coast-dialog[open]
   height: 40px;
   padding: 10px;
   border-radius: 12px;
+}
+
+@media (max-width: 400px) {
+  .capture-controls {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .capture-controls button.capture-play {
+    flex-basis: 100%;
+  }
 }

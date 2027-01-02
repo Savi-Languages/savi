@@ -18,7 +18,10 @@ vi.mock("../lib/appLang", () => ({
 }));
 vi.mock("./EngagementStats", () => ({ default: () => null }));
 vi.mock("./WordList", () => ({ default: () => <p>Word list</p> }));
-vi.mock("./CoverageBands", () => ({ default: () => null }));
+// Exercise the real vocabulary entry even without frequency data.
+vi.mock("../lib/instances", () => ({
+  api: { wordsDistribution: () => Promise.reject({ status: 501 }) },
+}));
 
 afterEach(() => {
   cleanup();
@@ -72,7 +75,7 @@ it("changes the Coast Library shelf without adding a history entry", () => {
   expect(history.length).toBe(depth);
 });
 
-it("replaces the Stats section but pushes the word drill-down", () => {
+it("replaces the Stats section but pushes the word drill-down", async () => {
   const depth = history.length;
   const { rerender } = render(<StatsPage tab="words" />);
   const nav = document
@@ -84,6 +87,9 @@ it("replaces the Stats section but pushes the word drill-down", () => {
   expect(location.pathname).toBe("/stats");
   expect(history.length).toBe(depth);
   rerender(<StatsPage tab="words" />);
+  expect(
+    await screen.findByText(/Frequency bands aren't available/),
+  ).toBeDefined();
   fireEvent.click(screen.getByRole("button", { name: "Browse all words" }));
   expect(history.length).toBe(depth + 1);
   rerender(<StatsPage tab="words" browse />);

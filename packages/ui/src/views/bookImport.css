@@ -4,7 +4,7 @@ dialog.coast-dialog[open] .import-modes {
   border-radius: 30px;
   background: var(--coast-soft);
   padding: 4px;
-  margin: 0 0 14px;
+  margin: 0 0 20px;
 }
 dialog.coast-dialog[open] .import-modes button {
   min-height: 36px;
@@ -20,6 +20,8 @@ dialog.coast-dialog[open] .import-modes button[aria-pressed="true"] {
   color: var(--coast-ink);
 }
 dialog.coast-dialog[open] .reading-drop {
+  display: grid;
+  gap: 12px;
   border: 0;
   background: none;
   padding: 0;
@@ -30,19 +32,21 @@ dialog.coast-dialog[open] .reading-drop label.reading-import-file {
   display: flex;
   flex-direction: row;
   align-items: center;
-  padding: 12px 0;
+  padding: 14px;
   gap: 12px;
-  min-height: 68px;
-  background: none;
+  min-height: 86px;
+  background: var(--coast-soft);
+  border-radius: 18px;
+  overflow-wrap: anywhere;
 }
 dialog.coast-dialog[open] .reading-import-file > svg {
   width: 40px;
   height: 40px;
   flex: none;
   padding: 10px;
-  background: var(--coast-wash);
+  background: var(--coast-canvas);
   color: var(--coast-focus);
-  border-radius: 12px;
+  border-radius: 13px;
 }
 dialog.coast-dialog[open] .reading-import-file > span[aria-hidden] {
   margin-left: auto;
@@ -70,17 +74,30 @@ dialog.coast-dialog[open]:has(.import-modes)
   min-height: 48px;
   border-radius: 30px;
 }
-dialog.coast-dialog[open] .reading-import-storage {
-  margin-top: 24px;
-}
-dialog.coast-dialog[open] .reading-import-storage summary {
-  font-size: 20px;
-  font-weight: 650;
-  color: var(--coast-ink);
-}
-dialog.coast-dialog[open] .reading-import-storage p {
-  font-size: 14px;
+dialog.coast-dialog[open] .import-storage-note {
+  margin-top: 22px;
+  padding: 16px;
+  display: flex;
+  gap: 12px;
   color: var(--coast-muted);
+  background: var(--coast-soft);
+  border-radius: 18px;
+}
+dialog.coast-dialog[open] .import-storage-note > svg {
+  color: var(--coast-link);
+  flex: none;
+  margin-top: 2px;
+}
+dialog.coast-dialog[open] .import-storage-note strong {
+  display: block;
+  color: var(--coast-ink);
+  margin-bottom: 4px;
+  font-size: 15px;
+}
+dialog.coast-dialog[open] .import-storage-note p {
+  font-size: 14px;
+  line-height: 1.5;
+  margin: 0;
 }
 dialog.coast-dialog[open]:has(.coast-recording) > div > header {
   padding-bottom: 4px;

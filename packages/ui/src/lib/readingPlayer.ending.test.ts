@@ -36,7 +36,7 @@ describe("local audiobook end", () => {
       expect(audio.currentTime).toBe(2);
       p.seek(15000);
       await p.replay();
-      expect(audio.currentTime).toBe(4);
+      expect(audio.currentTime).toBe(3.65);
       p.seek(12000);
       await p.play();
       expect(p.snapshot()).toMatchObject({ timeMs: 0, playing: true });
@@ -131,12 +131,12 @@ it("continues untimed audio after the final aligned sentence", async () => {
   ]);
   p.setIntensive(true);
   await p.play();
-  audio.currentTime = 1.05;
+  audio.currentTime = 1.2;
   p.tick();
   expect(audio.paused).toBe(true);
   await p.play();
   expect(audio.paused).toBe(false);
-  expect(audio.currentTime).toBe(1);
+  expect(audio.currentTime).toBe(1.2);
   p.dispose();
 });
 it(
@@ -233,7 +233,7 @@ describe("local audiobook end", () => {
       p.tick();
       expect(p.snapshot().timeMs).toBe(12000);
       await p.replay();
-      expect(audio.currentTime).toBe(4);
+      expect(audio.currentTime).toBe(3.65);
       expect(p.snapshot().playing).toBe(true);
     } finally {
       p.dispose();
@@ -282,10 +282,10 @@ it.each([
   audio.currentTime = 0;
   audio.readyState = 1;
   audio.dispatchEvent(new Event("loadedmetadata"));
-  expect(audio.currentTime).toBe(previous ? 1 : 4);
+  expect(audio.currentTime).toBe(previous ? 0.65 : 3.65);
   expect(audio.playbackRate).toBe(slow ? 0.5 : 1);
   expect(audio.setPlaybackBoundary).toHaveBeenLastCalledWith(
-    previous ? 3000 : 7000,
+    previous ? 3200 : 7200,
   );
   player.dispose();
 });
@@ -360,7 +360,7 @@ it("plays the audio tail after studying the last overlapping cue", async () => {
     player.tick();
     expect(player.snapshot().active).toBe(0);
     await player.play();
-    audio.currentTime = 4;
+    audio.currentTime = 4.2;
     player.tick();
     expect(player.snapshot()).toMatchObject({ active: 1, waiting: true });
     await player.play();

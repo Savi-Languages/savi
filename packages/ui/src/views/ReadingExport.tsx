@@ -57,6 +57,7 @@ export default function ReadingExport({
   }
   return (
     <ReadingDialog
+      surface="preferences"
       title="Export a reading"
       onClose={() => {
         cancelled.current = true;

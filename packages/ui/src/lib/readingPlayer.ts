@@ -1,6 +1,7 @@
 import { ReadingPassages } from "./readingPassages";
 import { ReadingMediaPosition, type ReaderAudio } from "./readingMediaPosition";
 import { ReadingAudioEvents } from "./readingAudioEvents";
+import { sentenceWindow } from "@savi/shared/sentence-playback";
 import { setPlaybackBoundary } from "./playbackBoundary";
 import { activeReadingIndex, type ReadingSentence } from "./reading";
 
@@ -54,6 +55,7 @@ export class ReadingPlayer {
   private settling: { seconds: number; retries: number } | null = null;
   private stoppedAtBoundary = false;
   private waitingAfter = -1;
+  private explicitClip = false;
   private restoreRate: number | null = null;
 
   constructor(
@@ -154,21 +156,17 @@ export class ReadingPlayer {
     return this.passages.next(after, this.durationMs) >= 0;
   }
   private armIntensive() {
+    this.explicitClip = false;
     if ((!this.state.intensive && !this.state.repeating) || this.continuingTail)
       return;
-    const time = this.positionMs;
-    const next = this.passages.boundaryAfter(time, this.durationMs);
-    if (
-      next >= 0 &&
-      this.state.repeating &&
-      this.pass === this.state.repeatCount &&
-      !this.hasNextPassage(next)
-    )
-      return;
-    if (next >= 0) {
-      this.stopAt = Math.min(this.sentences[next].endMs!, this.durationMs);
-      this.waitingAfter = next;
-    } else this.stopAt = null;
+    const last = this.state.repeating && this.pass === this.state.repeatCount;
+    const stop = this.passages.stopAfter(
+      this.positionMs,
+      this.durationMs,
+      last,
+    );
+    this.stopAt = stop?.endMs ?? null;
+    if (stop) this.waitingAfter = stop.index;
     setPlaybackBoundary(this.audio, this.stopAt);
   }
   get positionRestored() {
@@ -263,24 +261,24 @@ export class ReadingPlayer {
         loop.endMs !== undefined &&
         loop.startMs < stopSeconds * 1000
       ) {
-        const more =
-          this.state.repeatCount === "infinite" ||
-          this.pass < (this.state.repeatCount ?? 1);
-        const target = more
-          ? this.waitingAfter
-          : this.passages.next(this.waitingAfter, this.durationMs);
-        if (target >= 0)
-          void this.playFromTime(
-            this.sentences[target].startMs!,
-            more ? this.pass + 1 : 1,
-          ).catch(() => this.setRepeat(false));
+        const { index, pass } = this.passages.repeatAfter(
+          this.waitingAfter,
+          this.durationMs,
+          this.pass,
+          this.state.repeatCount,
+        );
+        if (index >= 0)
+          void this.playFromSentence(index, pass).catch(() =>
+            this.setRepeat(false),
+          );
         return;
       }
       this.update({ waiting: this.state.intensive });
     }
-    const active = this.state.waiting
-      ? this.waitingAfter
-      : activeReadingIndex(this.sentences, this.positionMs);
+    const active =
+      this.state.waiting || (this.explicitClip && this.stopAt !== null)
+        ? this.waitingAfter
+        : activeReadingIndex(this.sentences, this.positionMs);
     this.update({
       timeMs: Math.max(0, Math.round(this.positionMs)),
       durationMs: Number.isFinite(this.durationMs)
@@ -300,7 +298,9 @@ export class ReadingPlayer {
       const next = this.passages.next(this.waitingAfter, this.durationMs);
       this.update({ waiting: false });
       if (next >= 0)
-        this.mediaPosition.setPosition(this.sentences[next].startMs!);
+        this.mediaPosition.setPosition(
+          this.passages.playback(next, this.durationMs).startMs,
+        );
       else if (this.audio.ended || this.positionMs >= this.durationMs) return;
       else this.continuingTail = true;
     } else if (
@@ -428,8 +428,9 @@ export class ReadingPlayer {
     endMs?: number,
     slow = false,
     pass = 1,
+    cueMs = startMs,
   ) {
-    if (startMs >= this.durationMs) throw Error(outsideAudio);
+    if (cueMs >= this.durationMs) throw Error(outsideAudio);
     this.pause();
     if (this.audio.prepareClipSeek) {
       const request = this.playRequest;
@@ -457,9 +458,10 @@ export class ReadingPlayer {
       return this.play();
     }
     this.stopAt = Math.min(endMs, this.durationMs);
+    this.explicitClip = true;
     if (!this.audio.prepareClipSeek) this.awaitingBoundarySeekMs = startMs;
     setPlaybackBoundary(this.audio, this.stopAt);
-    this.waitingAfter = activeReadingIndex(this.sentences, startMs);
+    this.waitingAfter = activeReadingIndex(this.sentences, cueMs);
     if (slow) {
       this.restoreRate = this.state.rate;
       this.audio.playbackRate = Math.max(0.25, this.state.rate / 2);
@@ -469,21 +471,29 @@ export class ReadingPlayer {
   async clip(startMs: number, endMs: number, slow = false) {
     if (endMs > startMs) await this.startAt(startMs, endMs, slow);
   }
+  async sentenceClip(start: number, end: number, slow = false) {
+    if (end <= start) return;
+    const span = sentenceWindow(start, end, this.durationMs);
+    await this.startAt(span.startMs, span.endMs, slow, 1, start);
+  }
   playFromTime(timeMs: number, pass = 1) {
     return this.startAt(timeMs, undefined, false, pass);
   }
   /** Start a selected passage and continue naturally into later passages.
    * Sentence mode still arms its normal stop boundary through seek(). */
-  async playFromSentence(index: number) {
+  async playFromSentence(index: number, pass = 1) {
     const sentence = this.sentences[index];
     if (sentence?.startMs === undefined) return;
-    await this.playFromTime(sentence.startMs);
+    const { startMs } = this.passages.playback(index, this.durationMs);
+    await this.startAt(startMs, undefined, false, pass, sentence.startMs);
   }
   async replay(slow = false, previous = false) {
     const time = this.positionMs;
     const i = this.passages.replayIndex(
       time,
-      this.state.waiting ? this.waitingAfter : undefined,
+      this.state.waiting || (this.explicitClip && this.stopAt !== null)
+        ? this.waitingAfter
+        : undefined,
       previous,
       this.durationMs,
     );
@@ -493,7 +503,7 @@ export class ReadingPlayer {
       return;
     }
     const s = this.sentences[i];
-    await this.clip(s.startMs!, s.endMs!, slow);
+    await this.sentenceClip(s.startMs!, s.endMs!, slow);
   }
   setSleep(minutes: number | null) {
     this.update({ sleepUntil: this.audioEvents.setSleep(minutes) });

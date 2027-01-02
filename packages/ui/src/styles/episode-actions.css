@@ -176,27 +176,8 @@
 .review-replay:hover {
   color: var(--accent);
 }
-/* Fetching the real clip. A cold episode costs three range requests, and a
-   button that looks idle for that long reads as broken — the learner presses
-   it again, which records a second encounter for a sentence they have not
-   heard yet. The ring replaces the glyph rather than sitting beside it, so the
-   button does not resize and the line does not reflow mid-read. */
-.review-replay.is-loading > * {
-  visibility: hidden;
-}
-.review-replay.is-loading::after {
-  content: "";
-  position: absolute;
-  width: 15px;
-  height: 15px;
-  border-radius: 999px;
-  border: 2px solid currentColor;
-  border-top-color: transparent;
-  animation: review-replay-spin 0.7s linear infinite;
-}
-.review-replay.is-loading {
-  position: relative;
-  color: var(--accent);
+.review-replay .coast-wave {
+  width: 20px;
 }
 .review-audio-status {
   grid-column: 1 / -1;
@@ -204,14 +185,8 @@
   font-size: 0.875em;
   color: var(--muted);
 }
-@keyframes review-replay-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
 @media (prefers-reduced-motion: reduce) {
-  .dl-btn.downloading,
-  .review-replay.is-loading::after {
+  .dl-btn.downloading {
     animation: none;
   }
 }

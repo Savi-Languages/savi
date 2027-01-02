@@ -1,0 +1,204 @@
+@import "./home-layout.css";
+
+#device[data-id="home"]:not(.framed) {
+  container-type: size;
+}
+@container viewport (max-width: 544px) and (max-height: 650px) {
+  .home-tools {
+    padding-block: 7px 10px;
+  }
+  .continueHero,
+  .home-opening,
+  .home-intro {
+    min-height: clamp(232px, 72cqw, 293px);
+  }
+  .continueHero {
+    padding-top: 32cqw;
+  }
+  .home-review {
+    min-height: 67px;
+    padding-block: 14px;
+  }
+  .home-shelf {
+    padding-top: 15px;
+  }
+  .home-thumbnail {
+    aspect-ratio: 1.78;
+  }
+}
+@container viewport (max-width: 360px) {
+  .home-tools .home-language {
+    max-width: 32%;
+    font-size: 13px;
+    padding: 0;
+  }
+  .story-go {
+    padding-inline: 14px;
+  }
+  .home-due {
+    font-size: 13px;
+  }
+  .home-review {
+    gap: 9px;
+  }
+}
+@container viewport (min-width: 545px) {
+  .home-queue:has(> button:nth-child(3)) > button {
+    flex-basis: calc((100% - 2 * var(--gap)) / 3);
+  }
+}
+@media (min-width: 48rem) {
+  #device:not(.framed) .home-tools h1 {
+    margin: 0;
+    position: absolute;
+  }
+  #device:not(.framed) .home-tools :is(.brand, .home-add) {
+    display: none;
+  }
+  #device:not(.framed) .home-search {
+    margin-left: auto;
+  }
+  #device:not(.framed) .home-tools {
+    padding-block: 9px 16px;
+  }
+  #device:not(.framed) .home-language {
+    font-size: 17px;
+    margin-left: -6px;
+  }
+}
+@media (min-width: 1106px) {
+  #device:not(.framed) .home-search {
+    display: none;
+  }
+}
+@container viewport (min-width: 820px) {
+  .home-layout {
+    display: grid;
+    align-items: start;
+    column-gap: clamp(30px, 4cqw, 56px);
+    max-width: 1240px;
+    --gutter: 5.1cqw;
+    grid-template-columns: minmax(0, 1.75fr) minmax(275px, 1fr);
+    padding-bottom: 48px;
+  }
+  .home-tools {
+    grid-column: 1/-1;
+  }
+  .home-tools .home-today {
+    display: inline-flex;
+    color: var(--coast-studio-muted);
+    margin-left: auto;
+    padding-inline: 8px;
+  }
+  .home-today svg {
+    width: 18px;
+  }
+  .continueHero,
+  .home-intro,
+  .home-opening {
+    min-height: clamp(380px, 38cqw, 490px);
+  }
+  .story-copy {
+    padding: 14px 34px 33px;
+  }
+  .story-copy strong {
+    font-size: clamp(30px, 3.5cqw, 44px);
+  }
+  .story-position {
+    flex-direction: row;
+    align-items: center;
+    gap: 16px;
+  }
+  .story-position small {
+    flex: none;
+  }
+  .story-go {
+    height: 48px;
+    padding-inline: 22px;
+  }
+  .home-review {
+    padding-block: 23px;
+  }
+  .home-shelf {
+    padding: 1px 0 0;
+    border: 0;
+  }
+  .home-shelf h2 {
+    margin-bottom: 19px;
+  }
+  .home-queue {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 19px;
+    padding: 6px;
+    margin: -6px;
+  }
+  .home-queue button {
+    flex-direction: row;
+    align-items: center;
+    gap: 15px;
+  }
+  .home-thumbnail {
+    flex: none;
+    width: 36%;
+    aspect-ratio: 1.38;
+  }
+  .home-caption {
+    gap: 6px;
+  }
+  .home-caption strong {
+    font-size: 16px;
+  }
+  .home-shortcuts {
+    display: grid;
+    gap: 2px;
+  }
+  .home-shelf + .home-shortcuts {
+    border-top: 1px solid var(--coast-studio-line);
+    margin-top: 28px;
+    padding-top: 15px;
+  }
+  .home-shortcuts button {
+    justify-content: flex-start;
+    gap: 13px;
+    font-size: 15px;
+  }
+  .home-shortcuts svg {
+    color: var(--coast-studio-muted);
+    width: 21px;
+  }
+}
+@media (hover: hover) {
+  .home-layout
+    :is(
+      .home-language,
+      .home-review,
+      .home-search,
+      .home-today,
+      .home-shortcuts button,
+      .home-queue button
+    ):hover {
+    color: var(--coast-studio-sea);
+  }
+  .continueHero:hover .story-go {
+    background: var(--coast-night-text);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .heroart,
+  .home-thumbnail > * {
+    transition: transform 0.52s var(--e);
+  }
+  .story-track i {
+    transition: width 0.45s var(--e);
+  }
+  @media (hover: hover) {
+    .continueHero:hover .heroart,
+    .home-queue button:hover .home-thumbnail > * {
+      transform: scale(1.035);
+    }
+  }
+  .continueHero:active {
+    transform: scale(0.992);
+  }
+}

@@ -1,0 +1,60 @@
+.inlet-panel {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  background: var(--coast-wash);
+  border-radius: 24px;
+  color: var(--coast-ink);
+}
+.coast-inlet {
+  position: absolute;
+  inset: auto 0 0 auto;
+  height: 100%;
+  width: min(47%, 201px);
+  mask-image: linear-gradient(90deg, transparent, black 42%);
+  pointer-events: none;
+  z-index: -1;
+  color: var(--coast-ink);
+}
+.inlet-night,
+:is([data-theme="dark"], [data-coast="dark"]) .inlet-day {
+  display: none;
+}
+:is([data-theme="dark"], [data-coast="dark"]) .inlet-night {
+  display: initial;
+}
+
+.inlet-panel.service-intro,
+.vocabulary-start > .inlet-panel {
+  padding: 18px;
+  display: grid;
+  align-content: center;
+  min-height: 144px;
+  overflow-wrap: anywhere;
+}
+.inlet-panel.service-intro > span,
+.vocabulary-start > .inlet-panel > :is(strong, p) {
+  max-width: 60%;
+}
+.inlet-panel.service-intro > span,
+.inlet-panel.service-intro strong,
+.vocabulary-start > .inlet-panel strong {
+  color: var(--coast-ink);
+  font-size: 21px;
+  line-height: 1.25;
+  font-weight: 680;
+  letter-spacing: -0.03em;
+}
+.inlet-panel.service-intro > span small,
+.vocabulary-start > .inlet-panel > p {
+  display: block;
+  color: var(--coast-muted);
+  line-height: 1.45;
+  font-size: 14px;
+  font-weight: 480;
+  letter-spacing: -0.01em;
+  margin: 6px 0 0;
+}
+.vocabulary-start > .inlet-panel {
+  margin-bottom: 12px;
+}

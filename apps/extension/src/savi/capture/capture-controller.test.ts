@@ -146,7 +146,7 @@ it('inline Replay uses the guarded host replay path', async () => {
     const controller = Object.create(SaviCaptureController.prototype) as any;
     controller._host = { video, replay, currentSubtitles: () => [{ text: '猫', start: 1000, end: 2000, track: 0 }] };
     await controller._replayCurrentLine();
-    expect(replay).toHaveBeenCalledWith(1000);
+    expect(replay).toHaveBeenCalledWith(650);
     expect(video.play).not.toHaveBeenCalled();
     expect(video.currentTime).toBe(1.5);
 });

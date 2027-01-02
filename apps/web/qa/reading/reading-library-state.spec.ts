@@ -244,14 +244,22 @@ test(
       .filter({ has: page.locator(".savi-loading") })
       .first();
     const mark = status.locator(".coast-wave");
-    const pulse = mark.locator("i").first();
     await expect(mark).toBeVisible();
     await expect(mark).toHaveAttribute("aria-hidden", "true");
     const label = await status.innerText();
     expect(label.trim().length).toBeGreaterThan(0);
-    await expect(pulse).toHaveCSS("animation-name", "coast-sound");
+    const background = () =>
+      mark.evaluate((node) => getComputedStyle(node).backgroundImage);
+    expect(await background()).toContain("loop");
+    const root = page.locator("html");
+    await root.evaluate((el) => el.setAttribute("data-reduce-motion", ""));
+    expect(await background()).not.toContain("loop");
+    expect(await background()).not.toBe("none");
+    await root.evaluate((el) => el.removeAttribute("data-reduce-motion"));
+    expect(await background()).toContain("loop");
     await page.emulateMedia({ reducedMotion: "reduce" });
-    await expect(pulse).toHaveCSS("animation-name", "none");
+    expect(await background()).not.toContain("loop");
+    expect(await background()).not.toBe("none");
     await expect(status).toHaveText(label);
     await expect(page.locator("html")).toHaveAttribute(
       "data-qa-holding-library",

@@ -16,6 +16,7 @@ import PreferenceSwitch from "./PreferenceSwitch";
 import PracticeHome from "./PracticeHome";
 import "../coast/practice.css";
 import Icon from "./Icon";
+import { openedFromMore } from "../lib/navigation";
 import { toSaviError } from "../lib/saviError";
 
 export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
@@ -130,10 +131,17 @@ export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
     <div className="coast-practice" key={tab}>
       <button
         className="practice-back"
-        aria-label={tab === "home" ? "Back" : "Back to Practice"}
+        aria-label={
+          tab !== "home"
+            ? "Back to Practice"
+            : openedFromMore()
+              ? "Back to More"
+              : "Back"
+        }
         onClick={() => (tab === "home" ? onBack() : switchTab("home"))}
       >
         <Icon name="back" size={18} />
+        {tab !== "home" ? "Practice" : openedFromMore() ? "More" : null}
       </button>
       <header>
         <h1>{titles[tab]}</h1>

@@ -1,3 +1,4 @@
+import { launchPlugin } from "../../packages/ui/launchPlugin";
 import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
 
@@ -33,6 +34,7 @@ export default defineConfig({
     },
   },
   plugins: [
+    launchPlugin,
     react(),
     tailwindcss(),
     ...(localDictionary ? [readingDictionaryPlugin()] : []),

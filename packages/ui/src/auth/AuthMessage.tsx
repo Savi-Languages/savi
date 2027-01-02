@@ -1,15 +1,32 @@
-import type { PropsWithChildren } from "react";
+import type { PropsWithChildren, ReactNode } from "react";
+import EntryFrame from "./EntryFrame";
+import LoadingLabel from "../views/LoadingLabel";
 
 export default function AuthMessage({
   children,
-  plain,
   role,
-}: PropsWithChildren<{ plain?: boolean; role?: "status" | "alert" }>) {
+  title = "Account unavailable",
+  actions,
+}: PropsWithChildren<{
+  role?: "status" | "alert";
+  title?: string;
+  actions?: ReactNode;
+}>) {
   return (
-    <div className="auth">
-      <p className={plain ? undefined : "auth-sub"} role={role}>
-        {children}
-      </p>
-    </div>
+    <EntryFrame>
+      <section className="auth-card entry-result">
+        {role === "status" ? (
+          <p role="status">
+            <LoadingLabel>{children}</LoadingLabel>
+          </p>
+        ) : (
+          <>
+            <h1>{title}</h1>
+            <p role="alert">{children}</p>
+            {actions && <div className="entry-actions">{actions}</div>}
+          </>
+        )}
+      </section>
+    </EntryFrame>
   );
 }

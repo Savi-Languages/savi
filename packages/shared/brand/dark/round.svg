@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160" width="160" height="160" fill="currentColor" role="img" aria-label="Soak">
+<rect x="0" y="0" width="160" height="160" rx="80" fill="#0b2a56"/>
+<g transform="translate(29.300000000000004 29.300000000000004) scale(0.845 0.845)" >
+<g transform="" class="signature">
+<g transform="" class="north">
+<defs>
+<clipPath id="m18">
+<path d="M-14 70L3 68C41 65 72 39.5 117 54.5L136 64V-110H-60Z" transform="translate(0 -10.25)"/>
+</clipPath>
+</defs>
+<g transform="" clip-path="url(#m18)">
+<path d="M9 64C9 27 31 9 59 9C88 9 111 30 111 62" stroke="#F1FAFF" fill="none" stroke-linecap="round" stroke-width="11.8"/>
+<path d="M15 85Q27.4 74 27.4 54C27.4 16.2 89 12.5 92 55Q93 76 101 89" stroke="#F1FAFF" fill="none" stroke-linecap="round" stroke-width="11.5"/>
+<path d="M30 99C41 87 44 71 45 56C46 37 72 36 74.5 55C74.5 78 75 91 81 104" stroke="#F1FAFF" fill="none" stroke-linecap="round" stroke-width="10.8"/>
+<path d="M50 108Q60 91 60 66" stroke="#F1FAFF" fill="none" stroke-linecap="round" stroke-width="11.6"/>
+</g>
+</g>
+<g transform="" class="south">
+<g transform="" class="sound s0" data-x="18" data-y="88" data-end="92" data-w="14.3">
+<path d="M18 88V92" stroke="#5EDBFF" fill="none" stroke-linecap="round" stroke-width="14.3"/>
+</g>
+<g transform="" class="sound s1" data-x="39" data-y="82" data-end="108.3" data-w="14.3">
+<path d="M39 82V108.3" stroke="#5EDBFF" fill="none" stroke-linecap="round" stroke-width="14.3"/>
+</g>
+<g transform="" class="sound s2" data-x="60" data-y="74" data-end="106" data-w="14.3">
+<path d="M60 74V106" stroke="#5EDBFF" fill="none" stroke-linecap="round" stroke-width="14.3"/>
+</g>
+<g transform="" class="sound s3" data-x="81" data-y="69" data-end="97" data-w="14.3">
+<path d="M81 69V97" stroke="#5EDBFF" fill="none" stroke-linecap="round" stroke-width="14.3"/>
+</g>
+<g transform="" class="sound s4" data-x="102" data-y="71.5" data-end="80.8" data-w="14.3">
+<path d="M102 71.5V80.8" stroke="#5EDBFF" fill="none" stroke-linecap="round" stroke-width="14.3"/>
+</g>
+</g>
+<g transform="" class="crest">
+<path d="M3 68C41 65 72 39.5 117 54.5" stroke="#5EDBFF" fill="none" stroke-linecap="round" stroke-width="9.5"/>
+</g>
+<g transform="" class="drop">
+<circle cx="109" cy="12.8" r="6.45" fill="#5EDBFF"/>
+</g>
+</g>
+</g>
+</svg>

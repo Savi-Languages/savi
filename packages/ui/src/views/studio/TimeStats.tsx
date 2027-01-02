@@ -2,7 +2,8 @@ import {
   StudioLanguageButton,
   StudioPageHeading,
 } from "../../coast/studio/PageHeading";
-import { useContext } from "react";
+import StatsScene from "../stats/StatsScene";
+import { useContext, useRef, useLayoutEffect } from "react";
 import ChoiceGroup from "../../coast/ChoiceGroup";
 import { StudioCommand } from "./commands";
 import { Glyph } from "../../coast/studio/Glyph";
@@ -19,6 +20,7 @@ export function TimeStats({
   data,
   status,
   active = "time",
+  live = false,
   week,
   period = 7,
   table = false,
@@ -27,6 +29,7 @@ export function TimeStats({
 }: {
   active?: "time" | "words" | "saved";
   status?: import("react").ReactNode;
+  live?: boolean;
   week?: ScreenData["days"];
   period?: number;
   table?: boolean;
@@ -39,13 +42,25 @@ export function TimeStats({
 }) {
   const command = useContext(StudioCommand);
   const day = data.days[data.day];
+  const detail = Boolean(activity);
+  const chart = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const row = chart.current;
+    if (!live || !row || data.days.length <= 7) return;
+    const current = row.children[data.day];
+    if (!current) return;
+    const { left, right } = current.getBoundingClientRect();
+    const bounds = row.getBoundingClientRect();
+    if (right > bounds.right) row.scrollLeft += right - bounds.right;
+    if (left < bounds.left) row.scrollLeft -= bounds.left - left;
+  }, [live, data.day, data.days.length, table, detail]);
   return (
     <div
       key={activity ? "detail" : "stats"}
       className="scroll"
       data-scroll="page:stats"
     >
-      <div className="page moveTarget statsPage">
+      <div className={"page moveTarget statsPage" + (live ? " liveStats" : "")}>
         {activity ? (
           <header className="activity-heading">
             <button
@@ -74,7 +89,41 @@ export function TimeStats({
         )}
         {status ?? (
           <>
-            {!activity && (
+            {!activity && live && (
+              <button
+                type="button"
+                className="streakCard stats-landscape"
+                data-command="go:streak"
+                aria-label={data.streak + " View streak calendar"}
+              >
+                <StatsScene />
+                <span className="flex">
+                  Current streak <Glyph name="Chevron" />
+                </span>
+                <strong data-long={data.streak.length > 7}>
+                  {data.streak}
+                </strong>
+                <span className="practice-week">
+                  {(week ?? data.days).map((d, i) => (
+                    <span
+                      key={i}
+                      title={d.label + " · " + d.amount[0] + " min"}
+                      aria-current={
+                        i === (week ?? data.days).length - 1
+                          ? "date"
+                          : undefined
+                      }
+                    >
+                      <i className={d.height ? "practiced" : ""}>
+                        {!!d.height && <Glyph name="Check" />}
+                      </i>
+                      <small>{d.label}</small>
+                    </span>
+                  ))}
+                </span>
+              </button>
+            )}
+            {!activity && !live && (
               <button
                 type="button"
                 className="streakCard"
@@ -119,7 +168,7 @@ export function TimeStats({
             )}
             <section className="timeGraph">
               <div className="flex pair ">
-                {activity ? (
+                {activity || live ? (
                   <h3>Learning time</h3>
                 ) : (
                   <div className="eyebrow ">Learning time</div>
@@ -154,7 +203,7 @@ export function TimeStats({
               ) : (
                 <div className="timeFigure">
                   <strong>{data.total}</strong>
-                  <span>{data.average}</span>
+                  {(!live || period !== 1) && <span>{data.average}</span>}
                 </div>
               )}
               <section className="plotArea">
@@ -184,7 +233,10 @@ export function TimeStats({
                     </tbody>
                   </table>
                 ) : (
-                  <div className={data.days.length > 7 ? "bars dense" : "bars"}>
+                  <div
+                    ref={chart}
+                    className={data.days.length > 7 ? "bars dense" : "bars"}
+                  >
                     {data.days.map((d, i) => (
                       <button
                         key={i}

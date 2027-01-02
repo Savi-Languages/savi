@@ -1,3 +1,13 @@
+dialog.coast-dialog[open] .vocabulary-start > button.vocab-entry,
+dialog.coast-dialog[open] .settings-group-body > button.vocab-entry {
+  padding: 14px;
+  border: 0;
+  background: var(--coast-soft);
+  border-radius: 18px;
+}
+.vocabulary-start > .vocab-entry + .vocab-entry {
+  margin-top: 12px;
+}
 .vocab-entry {
   display: flex;
   align-items: center;

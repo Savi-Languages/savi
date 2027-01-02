@@ -55,6 +55,7 @@ export default function ReadingPlaybackTools({
       </button>
       {panel === "replay" && (
         <ReadingDialog
+          surface="player"
           title="Playback options"
           heading="Playback"
           onClose={() => setPanel(null)}
@@ -85,6 +86,7 @@ export default function ReadingPlaybackTools({
             <ChoiceGroup
               kind="filter"
               label="Plays per passage"
+              className="reader-repeat"
               value={String(repeating) as "1" | "2" | "5" | "infinite"}
               options={[
                 { value: "1", label: "Once" },
@@ -147,7 +149,11 @@ export default function ReadingPlaybackTools({
         </ReadingDialog>
       )}
       {panel === "sleep" && (
-        <ReadingDialog title="Sleep timer" onClose={() => setPanel(null)}>
+        <ReadingDialog
+          surface="player"
+          title="Sleep timer"
+          onClose={() => setPanel(null)}
+        >
           <p className="coast-timer-lead">
             {remaining
               ? `Audio stops in ${remaining}. Choose a new duration to ` +

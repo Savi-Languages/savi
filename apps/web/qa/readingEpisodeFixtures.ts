@@ -111,6 +111,26 @@ export function createReadingEpisodeFixtures() {
       }),
     );
   }
+  if (fixtureOptions.has("coastGallery")) {
+    // Separate seasons, title-less captures and an extra long title.
+    const base = showEpisodes[0];
+    for (const [show, title] of [
+      ["海辺の手紙", "海辺の手紙 S02E01 - 風の便り"],
+      ["海辺の手紙", "S02E04"],
+      ["小さな旅", "S01E02"],
+      ["新幹線の車窓から日本の四季を楽しむ旅", "S01E01"],
+      ["夜のラジオ", "真夜中の散歩"],
+    ]) {
+      showEpisodes.push({
+        ...base,
+        id: show + "/" + title,
+        show,
+        showId: show,
+        captureId: "qa-gallery-" + showEpisodes.length,
+        title,
+      });
+    }
+  }
   if (fixtureOptions.has("looseRecording")) {
     showEpisodes.push({
       ...showEpisodes[0],

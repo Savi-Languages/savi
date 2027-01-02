@@ -1,0 +1,84 @@
+.liveStats .stats-landscape {
+  padding-block: 16px;
+}
+.liveStats .stats-landscape .flex {
+  gap: 6px;
+}
+.liveStats .streakCard + .timeGraph {
+  margin-top: 20px;
+}
+.liveStats .periodSelect {
+  min-height: var(--coast-control);
+  border-radius: var(--coast-choice-radius);
+  padding: 0 16px;
+}
+.liveStats .timeGraph h3 {
+  font-size: 21px;
+  letter-spacing: -0.035em;
+  font-weight: 670;
+}
+.liveStats .timeFigure strong {
+  font-size: 32px;
+}
+.liveStats .timeGraph .plotWhen {
+  font-size: 15px;
+  font-weight: 610;
+  letter-spacing: -0.01em;
+  color: var(--coast-studio-muted);
+}
+.liveStats .timeGraph .plotReading {
+  font-size: 15px;
+  background: transparent;
+  padding: 0;
+  color: var(--coast-studio-sea);
+}
+.liveStats .bars.dense button {
+  min-width: 56px;
+}
+.liveStats .timeGraph .bars {
+  margin-top: 10px;
+  height: 142px;
+}
+.liveStats .timeGraph .bars button.here {
+  background: transparent;
+}
+.liveStats .timeGraph .bars .plotstick {
+  width: min(56%, 32px);
+}
+.liveStats .timeGraph .bars .plotstick i {
+  border-radius: 9px 9px 3px 3px;
+}
+.liveStats .timeGraph .bars button:not(.here) .plotstick i {
+  background: color-mix(in srgb, var(--coast-studio-sky) 70%, transparent);
+}
+.liveStats .timeSlice {
+  padding: 14px 2px;
+  border: 0;
+  border-radius: 18px;
+  background: var(--coast-soft);
+  text-align: center;
+}
+.liveStats .graphLinks {
+  flex-wrap: wrap;
+}
+.liveStats .graphLinks .link,
+.liveStats .activity-summary .link {
+  min-height: var(--coast-control);
+}
+@container viewport (min-width: 880px) {
+  .liveStats .timeGraph .bars {
+    height: 228px;
+  }
+  .liveStats .streakCard + .timeGraph {
+    margin-top: 0;
+  }
+  #device:not(.framed) .liveStats:has(.activity-heading) {
+    max-width: 860px;
+  }
+}
+
+@container viewport (min-width: 880px) {
+  #device:not(.framed) .liveStats:not(:has(.activity-heading)) {
+    max-width: 1110px;
+  }
+}

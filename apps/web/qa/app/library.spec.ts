@@ -22,6 +22,120 @@ test("Home opens one reader and returns to Home", async ({ page }) => {
   ).toBeVisible();
 });
 
+test("Home opens the selected Up next title", async ({ page }) => {
+  await page.goto("/qa/reading.html?shows&library&coastHome");
+  await page
+    .getByRole("navigation", { name: "Main" })
+    .getByRole("button", { name: "Home" })
+    .click();
+  const queue = page.getByRole("region", { name: "Up next" });
+  await queue.getByRole("button", { name: /北へ向かう列車/ }).click();
+  await expect(page).toHaveURL(/\/reading\/11111111-1111-4111-8111-1{11}2$/);
+  await page.getByRole("button", { name: "Back to Home" }).click();
+  await expect(page).toHaveURL(/\/home$/);
+});
+
+test("Home has a real Library destination before the first book", async ({
+  page,
+}) => {
+  await page.addInitScript(() =>
+    localStorage.setItem("savi.qa.reading.remote", "[]"),
+  );
+  await page.goto("/qa/reading.html?shows&library");
+  const nav = page.getByRole("navigation", { name: "Main" });
+  await nav.getByRole("button", { name: "Home" }).click();
+  const browse = page.getByRole("button", { name: /Find something to read/ });
+  await expect(browse).toBeVisible();
+  await expect(page.getByRole("region", { name: "Up next" })).toHaveCount(0);
+  await browse.click();
+  await expect(nav.getByRole("button", { name: "Library" })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+});
+
+test("Home keeps long and repeated names within the cover", async ({
+  page,
+}) => {
+  const title = "海辺で拾った小さな青い瓶に入っていた手紙".repeat(4);
+  await page.addInitScript((label) => {
+    const record = {
+      document: {
+        id: "11111111-1111-4111-8111-111111111111",
+        title: label + " S01E02",
+        author: label,
+        lang: "ja",
+        sentences: [{ text: "朝、海に行った。" }],
+      },
+      progress: {
+        sentence: 0,
+        audioMs: 0,
+        finished: false,
+        archived: false,
+        audioFileId: null,
+        bookmarks: [],
+      },
+      version: 1,
+      updatedAtMs: 1,
+    };
+    const book = (digit: string, title: string, author: string) => ({
+      ...record,
+      document: {
+        ...record.document,
+        id: record.document.id.slice(0, -1) + digit,
+        title,
+        author,
+      },
+    });
+    const episode = {
+      ...record,
+      updatedAtMs: 3,
+      document: {
+        ...record.document,
+        source: {
+          kind: "episode",
+          episodeId: "episode",
+          episodeKey: "show/episode",
+          captureId: null,
+          showKey: "show",
+          showTitle: label,
+          adapterVersion: 1,
+          transcriptHash: "1".repeat(64),
+          sidecarHash: "2".repeat(64),
+          audioMd5: null,
+          transcriptScope: "raw-track",
+          audioCoverage: "none",
+        },
+      },
+    };
+    localStorage.setItem(
+      "savi.qa.reading.remote",
+      JSON.stringify([
+        episode,
+        book("2", "Radio S01E02", ""),
+        book("3", "Ada — Notes", "Ada"),
+      ]),
+    );
+  }, title);
+  await page.goto("/qa/reading.html?shows&library");
+  await page
+    .getByRole("navigation", { name: "Main" })
+    .getByRole("button", { name: "Home" })
+    .click();
+  const story = page.getByRole("button", { name: /^Start reading/ });
+  await expect(story).toHaveAccessibleName(
+    "Start reading " + title + " Season 1 · Episode 2 1 passage",
+  );
+  await expect(story.locator("strong")).toHaveText(title);
+  const queue = page.getByRole("region", { name: "Up next" });
+  for (const book of ["Radio S01E02", "Ada — Notes"]) {
+    const cover = queue.getByRole("button", { name: new RegExp("^" + book) });
+    await expect(cover.locator("strong")).toHaveText(book);
+  }
+  const width = await story.evaluate((el) => el.scrollWidth - el.clientWidth);
+  expect(width).toBeLessThanOrEqual(1);
+});
+
 test("one library opens the same episode in either mode", async ({ page }) => {
   await page.goto("/qa/reading.html?shows&library");
   const nav = page.getByRole("navigation", { name: "Main" });

@@ -1,6 +1,9 @@
 import { DefinitionList } from "./DefinitionRow";
 import type { PlaybackHandoff } from "../lib/playbackHandoff";
 import RecapReel, { ReportGloss } from "./RecapReel";
+import BookCover from "./BookCover";
+import { useEpisodeArtwork } from "./player/playerTranscript";
+import "../coast/studio/screen/jacket.css";
 import "../coast/report.css";
 import LoadingLabel from "./LoadingLabel";
 import type { LibraryEpisode } from "../lib/driveLibrary";
@@ -49,6 +52,7 @@ export default function SynthesisView({
   handoff,
   playerMinimized,
 }: Props) {
+  const { artworkUrl } = useEpisodeArtwork({ episode, showKey: undefined });
   const [reel, openReel] = useState(false);
   const [tab, choose] = useState<"new" | "wordBox" | null>(null);
   const [source, setSource] = useState<Sidecar | null>(null);
@@ -267,8 +271,12 @@ export default function SynthesisView({
             <Icon name="headphones" size={20} />
           </button>
         </div>
-        <div className="report-art" aria-hidden="true" />
-        <h2>{episodeLabel(episode)}</h2>
+        <div className="report-source">
+          <span className="report-art" aria-hidden="true" data-coast-studio="">
+            <BookCover url={artworkUrl} title={episode.title ?? ""} jacket />
+          </span>
+          <h2>{episodeLabel(episode)}</h2>
+        </div>
         {!report && !transcript && (
           <p>
             {formatDuration(episode.durationMs)} · {episode.lineCount} {lines}

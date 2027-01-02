@@ -23,25 +23,6 @@ export const statusAndNavigation = {
       <path d="M0 8h3v5H0zm4-3h3v8H4zm4-2h3v10H8zm4-2h3v12h-3z"></path>
     </svg>
   ),
-  Logo: (
-    <svg
-      aria-hidden="true"
-      className="mark"
-      width="30"
-      height="30"
-      viewBox="0 0 32 32"
-      strokeWidth="4.5"
-      stroke="currentColor"
-      strokeLinecap="round"
-      fill="none"
-    >
-      <path d="M4 16v6"></path>
-      <path d="M10 10v17"></path>
-      <path d="M16 5v21"></path>
-      <path d="M22 8v13"></path>
-      <path d="M28 11v4"></path>
-    </svg>
-  ),
   Find: (
     <svg
       className="ic ic-search"

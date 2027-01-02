@@ -27,6 +27,7 @@ export function MomentDialog({
   return (
     <ReadingDialog
       title="Save a moment"
+      surface="player"
       sheet
       onClose={closeMoment}
       footer={
@@ -55,7 +56,7 @@ export function MomentDialog({
         {sidecar.lines
           .slice(Math.max(0, moment - 1), moment + 2)
           .map((line) => (
-            <div key={line.index}>
+            <div key={line.index} aria-current={line === sidecar.lines[moment]}>
               <button type="button" onClick={() => playFromLine(line)}>
                 {formatDuration(line.startMs)}
               </button>

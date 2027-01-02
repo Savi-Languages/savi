@@ -2,11 +2,12 @@
   color: var(--coast-ink);
   display: grid;
   gap: 18px;
-  padding-top: 12px;
+  padding-top: 4px;
+  overflow-wrap: anywhere;
 }
 .sound-intro {
   padding: 20px;
-  border-radius: 20px;
+  border-radius: 24px;
   background: var(--coast-wash);
   margin-block: 8px 16px;
 }
@@ -128,6 +129,9 @@ dialog.reading-dialog.coast-dialog[open] button.sound-delete,
 .device-sound .sound-intro {
   margin: 0;
   padding: 18px;
+}
+.device-sound details > summary.coast-sheet-row::after {
+  content: none;
 }
 .device-sound summary::-webkit-details-marker {
   display: none;

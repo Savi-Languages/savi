@@ -189,8 +189,8 @@ describe("resume before audio metadata", () => {
       audio.currentTime = 0; // The stream lost its default start.
       metadata();
       expect(ready).toHaveBeenCalledOnce();
-      expect(audio.currentTime).toBe(4);
-      expect(player.snapshot()).toMatchObject({ timeMs: 4000, playing: true });
+      expect(audio.currentTime).toBe(3.65);
+      expect(player.snapshot()).toMatchObject({ timeMs: 3650, playing: true });
     } finally {
       player.dispose();
     }
@@ -258,15 +258,15 @@ describe("resume before audio metadata", () => {
       await player.playFromSentence(1);
       metadata();
       expect(ready).toHaveBeenCalledOnce();
-      expect(audio.currentTime).toBe(4);
+      expect(audio.currentTime).toBe(3.65);
       expect(audio.paused).toBe(false);
       audio.currentTime = 4.1;
       audio.dispatchEvent(new Event("timeupdate"));
       expect(audio.paused).toBe(false);
-      audio.currentTime = 7.02;
+      audio.currentTime = 7.22;
       audio.dispatchEvent(new Event("timeupdate"));
       expect(audio.paused).toBe(true);
-      expect(audio.currentTime).toBe(7);
+      expect(audio.currentTime).toBe(7.2);
     } finally {
       player.dispose();
     }
@@ -340,6 +340,9 @@ describe("reading audio", () => {
       player.setIntensive(true);
       await player.play();
       audio.currentTime = 3;
+      player.tick();
+      expect(player.snapshot().waiting).toBe(false);
+      audio.currentTime = 3.2;
       player.tick();
       expect(player.snapshot().waiting).toBe(true);
       const resumed: number[] = [];

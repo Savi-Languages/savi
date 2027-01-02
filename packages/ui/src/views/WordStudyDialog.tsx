@@ -1,3 +1,4 @@
+import { LoadingMark } from "./LoadingLabel";
 import { ReadingQuote } from "./wordStudy/ReadingQuote";
 import { useStudyProgress } from "../lib/studyProgress";
 import LoadingLabel from "./LoadingLabel";
@@ -215,6 +216,7 @@ export default function WordStudyDialog(props: StudyProps) {
   );
   return (
     <ReadingDialog
+      surface={token ? "word" : "sentence"}
       heading={
         isRange
           ? "Phrase in context"
@@ -336,10 +338,7 @@ export default function WordStudyDialog(props: StudyProps) {
                       }
                     >
                       {action === "play" ? (
-                        <span
-                          aria-hidden="true"
-                          className="savi-loading-mark"
-                        />
+                        <LoadingMark />
                       ) : (
                         <>
                           <Icon name="play" />
@@ -351,11 +350,14 @@ export default function WordStudyDialog(props: StudyProps) {
                 {contextReady && (
                   <button
                     className="coast-translate"
+                    aria-label={
+                      translate ? "Hide translation" : "Show translation"
+                    }
                     aria-pressed={translate}
                     onClick={toggleTranslation}
                   >
                     <Icon name="globe" size={18} />
-                    {translate ? "Hide translation" : "Show translation"}
+                    {translate ? "Hide translation" : "Translate"}
                   </button>
                 )}
               </div>
@@ -442,7 +444,7 @@ export default function WordStudyDialog(props: StudyProps) {
                 onClick={() =>
                   void run(
                     "word-audio",
-                    () => playClip(token.startMs!, token.endMs!),
+                    () => playClip(token.startMs!, token.endMs!, "word"),
                     "playback_failed",
                   )
                 }

@@ -1,46 +1,18 @@
-dialog.coast-dialog[open] .player-settings-body .playback-mode {
-  padding: 4px;
-  border-radius: 30px;
-  background: var(--coast-soft);
-  gap: 0;
-}
-dialog.coast-dialog[open] .player-settings-body .playback-mode button {
-  border: 0;
-  background: none;
-  min-height: 34px;
-  font-size: 14px;
-  border-radius: 30px;
-  color: var(--coast-muted);
-}
-dialog.coast-dialog[open]
-  .player-settings-body
-  .playback-mode
-  [aria-pressed="true"] {
-  background: var(--coast-surface);
-  color: var(--coast-ink);
-  box-shadow: var(--coast-selected-shadow);
-}
-dialog.coast-dialog[open] .player-settings-body .playback-mode-hint {
-  font-size: 14px;
-  line-height: 1.5;
-  margin-top: 8px;
-  text-align: left;
-}
 dialog.coast-dialog[open] .player-settings-actions {
   display: block;
   padding: 0;
   border: 0;
 }
 dialog.coast-dialog[open] .player-settings-body summary > svg {
-  width: 38px;
-  height: 38px;
-  background: var(--coast-wash);
+  width: 30px;
+  height: 30px;
+  background: transparent;
   color: var(--coast-focus);
-  padding: 9px;
+  padding: 4px;
   border-radius: 12px;
 }
 dialog.coast-dialog[open] .player-settings-body summary {
-  grid-template-columns: 38px minmax(0, 1fr) auto;
+  grid-template-columns: 30px minmax(0, 1fr) auto;
   padding: 12px 0;
 }
 
@@ -63,42 +35,6 @@ dialog.coast-dialog[open] .pref-find + p {
   border-top: none;
   box-shadow: none;
 }
-.reading-reader[data-mode="listen"] .book-head {
-  padding-block: 7px;
-  align-items: center;
-}
-.reading-reader[data-mode="listen"] .book-head [role="group"] {
-  height: 40px;
-}
-.book-listen .book-record {
-  margin-block: 11px clamp(14px, 3.25dvh, 35px);
-}
-.book-listen h1 {
-  font:
-    650 clamp(23px, 6.3cqw, 30px)/1.5 "Yu Mincho",
-    serif;
-  font-size: clamp(23px, 6.3cqw, 30px);
-  letter-spacing: 0.035em;
-  text-wrap: balance;
-}
-.book-listen p {
-  margin-top: 3px;
-}
-.coast-listen-copy {
-  width: 100%;
-  margin: 44px auto 0;
-  max-width: 620px;
-}
-.playback-screen[data-mode] .book-listen > button,
-.coast-listen-copy p {
-  text-align: center;
-  text-wrap: balance;
-  font:
-    570 26px/1.95 "Yu Mincho",
-    serif;
-  letter-spacing: 0.01em;
-  color: var(--coast-ink);
-}
 .coast-listen-copy button.reading-word {
   border: 0;
   vertical-align: baseline;
@@ -119,47 +55,8 @@ dialog.coast-dialog[open] .pref-find + p {
   font-size: 0.44em;
   letter-spacing: 0.035em;
 }
-@media (max-height: 720px), (max-height: 800px) and (max-width: 420px) {
-  .book-listen .book-record {
-    width: min(68cqw, 31dvh);
-    margin-block: 0 12px;
-  }
-  .playback-screen[data-mode] .book-listen > button,
-  .coast-listen-copy {
-    margin-top: 10px;
-  }
-  .playback-screen[data-mode] .book-listen > button,
-  .coast-listen-copy p {
-    font-size: 20px;
-  }
-}
-
 .book-record .record-play .ic-play {
   margin-left: 4%;
-}
-.book-listen > p {
-  line-height: 1.52;
-  letter-spacing: -0.008em;
-}
-.reading-reader[data-mode="listen"] .reader-timeline {
-  font-size: 13px;
-  letter-spacing: -0.014em;
-}
-.reading-reader[data-mode="listen"] .reader-timeline input {
-  align-self: end;
-  margin-top: 5px;
-}
-
-.reading-reader[data-mode="read"] .book-head {
-  padding-block: 8.5px;
-}
-.reading-reader[data-mode="read"] .book-title p {
-  font:
-    510 13.5px/1.52 DM,
-    system-ui,
-    sans-serif;
-  letter-spacing: -0.008em;
-  min-height: 22.52px;
 }
 .reading-reader[data-mode="read"] .reading-passage > p {
   letter-spacing: inherit;
@@ -178,13 +75,12 @@ dialog.coast-dialog[open] .pref-find + p {
   color: inherit;
 }
 .reading-reader[data-mode="read"] .reading-audio-bar {
-  padding: 13px clamp(15px, 5.5cqw, 38px);
-  padding-bottom: max(20px, env(safe-area-inset-bottom));
+  padding: 8px clamp(14px, 5cqw, 36px) max(14px, env(safe-area-inset-bottom));
   border-color: var(--coast-line);
 }
 .reading-reader[data-mode="read"] .reader-transport {
-  gap: 16px;
-  max-width: 720px;
+  gap: 14px;
+  max-width: 680px;
 }
 .reading-reader[data-mode="read"] .reader-transport > button {
   min-width: 44px;
@@ -221,9 +117,6 @@ dialog.coast-dialog[open] .pref-find + p {
   .reading-reader[data-mode="read"] .reading-scroll::-webkit-scrollbar {
     display: none;
   }
-  .reading-reader[data-mode="read"] .reading-passage {
-    margin-top: 16px;
-  }
 }
 .reading-reader[data-mode="read"] .reading-passage > p:lang(ja) {
   font-family:
@@ -237,43 +130,6 @@ dialog.coast-dialog[open] .pref-find + p {
     "Noto Sans JP", sans-serif;
 }
 
-.reading-reader[data-mode="read"] .reading-passage {
-  padding: 8px 0;
-  margin: 8px -14px;
-  border-radius: 20px;
-  min-height: 48px;
-}
-.reading-reader[data-mode="read"] .reading-passage.is-active {
-  background: var(--coast-wash);
-}
-.reading-reader[data-mode="read"] .reading-passage > button {
-  width: 42px;
-  height: 46px;
-  padding: 0;
-  top: 7px;
-  display: grid;
-  place-items: center;
-  opacity: 1;
-  border-radius: 50%;
-  color: var(--coast-muted);
-  background: transparent;
-}
-.reading-reader[data-mode="read"] .reading-passage .reading-cue {
-  left: 0;
-  color: var(--coast-focus);
-}
-.reading-reader[data-mode="read"] .reading-passage .reading-study {
-  right: -3px;
-}
-.reading-reader[data-mode="read"] .book-title > div:before {
-  content: "";
-  display: block;
-  width: 34px;
-  height: 4px;
-  border-radius: 5px;
-  background: var(--coast-focus);
-  margin-bottom: 12px;
-}
 .book-record > div > .show-art,
 .book-record > div > .coast-cover-placeholder,
 .library-spine > .show-art {
@@ -299,52 +155,6 @@ dialog.coast-dialog[open] .pref-find + p {
   color: var(--coast-muted);
   text-align: start;
   font-weight: 500;
-}
-
-.reading-reader[data-mode="read"] .reading-paper .reading-passage {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 44px;
-  grid-template-areas: "text study";
-  align-items: start;
-  gap: 0;
-  padding-inline: 14px 0;
-}
-.reading-reader[data-mode="read"] .reading-paper[data-timed] .reading-passage {
-  grid-template-columns: 44px minmax(0, 1fr) 44px;
-  grid-template-areas: "cue text study";
-  padding-inline: 0;
-}
-.reading-reader[data-mode="read"] .reading-paper .reading-passage > button {
-  position: static;
-  min-width: 44px;
-  min-height: 44px;
-  align-self: start;
-}
-.reading-reader[data-mode="read"] .reading-paper .reading-passage > p {
-  min-width: 0;
-  grid-area: text;
-}
-.reading-reader[data-mode="read"]
-  .reading-paper
-  .reading-passage
-  .reading-cue
-  svg {
-  background: var(--coast-wash);
-  color: var(--coast-focus);
-}
-.reading-reader[data-mode="read"]
-  .reading-paper
-  .reading-passage[data-playing]
-  .reading-cue
-  svg {
-  background: var(--coast-accent);
-  color: var(--coast-on-accent);
-}
-.reading-reader[data-mode="read"] .book-title > div {
-  min-width: 0;
-}
-.reading-reader[data-mode="read"] .book-title {
-  align-items: center;
 }
 
 .reading-reader .reading-passage .line-flag-button[aria-pressed="true"] {

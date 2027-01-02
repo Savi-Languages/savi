@@ -1,3 +1,5 @@
+import { PilotHome } from "./coast/PilotHome";
+import homePilot from "./coast/PilotHome.css?inline";
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Reader } from "@ui/coast/studio/Reader";
@@ -15,6 +17,7 @@ import pilotStyles from "./coast-pilot.css?inline";
 // The signed-off Studio pilot used example illustrations, a Discover
 // shortcut and a plain mnemonic. Keep those inputs out of live routes.
 const pilot = new URLSearchParams(location.search).has("review");
+const illustrated = pilot || new URLSearchParams(location.search).has("art");
 function PilotMnemonic({ card }: Pick<ScreenData, "card">) {
   return (
     <section className="reviewKanji">
@@ -55,11 +58,13 @@ function Preview() {
     ...(sample as ScreenData),
     resume: {
       ...sample.resume,
-      cover: pilot ? <Glyph name="Harbor" /> : undefined,
+      cover: illustrated ? <Glyph name="Harbor" /> : undefined,
     },
     next: sample.next.map((entry, i) => ({
       ...entry,
-      cover: pilot ? <Glyph name={i === 0 ? "Train" : "Market"} /> : undefined,
+      cover: illustrated ? (
+        <Glyph name={i === 0 ? "Train" : "Market"} />
+      ) : undefined,
     })),
     day,
     seconds,
@@ -129,7 +134,12 @@ function Preview() {
         if (period !== value) command("period:" + value);
       }}
     >
-      {pilot && page === "answer" ? (
+      {pilot && page === "home" ? (
+        <>
+          <style>{homePilot}</style>
+          <PilotHome data={data} />
+        </>
+      ) : pilot && page === "answer" ? (
         <Answer data={data} extra={<PilotMnemonic card={data.card} />} />
       ) : pilot && page === "reader" ? (
         <>
@@ -138,6 +148,7 @@ function Preview() {
         </>
       ) : pilot && page === "shows" ? (
         <Shows
+          pilot
           data={data}
           tools={
             <>

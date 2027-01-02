@@ -4,8 +4,11 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./brand/draw": "./brand/draw.ts",
+    "./brand/*": "./brand/*",
     ".": "./src/index.ts",
     "./engagement-clock": "./src/engagementClock.ts",
+    "./sentence-playback": "./src/sentencePlayback.ts",
     "./speech-stats": "./src/speechStats.ts"
   },
   "scripts": {

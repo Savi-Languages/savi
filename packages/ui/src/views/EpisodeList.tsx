@@ -270,6 +270,7 @@ export default function EpisodeList({
         title={headerTitle}
         count={visibleEpisodes.length}
         language={langName(lang)}
+        lang={lang}
         back={onBack}
       />
       {error !== null && (

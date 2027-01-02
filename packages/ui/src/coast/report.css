@@ -22,7 +22,7 @@
   background: none;
   color: var(--coast-focus);
   font-weight: 600;
-  min-height: 42px;
+  min-height: 48px;
   cursor: pointer;
 }
 .report-page button:disabled {
@@ -31,7 +31,7 @@
 }
 .report-page main > button:first-child {
   margin-left: -12px;
-  width: 42px;
+  width: 48px;
   color: inherit;
 }
 .report-title,
@@ -49,7 +49,7 @@
   margin: 6px 0 20px;
 }
 .report-title h1 + button {
-  width: 42px;
+  width: 48px;
   color: inherit;
   border-radius: 50%;
   background: var(--coast-soft);
@@ -66,12 +66,35 @@
   font-weight: 650;
   margin: 12px 0;
 }
+.report-source {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding-bottom: 18px;
+  margin-bottom: 18px;
+  border-bottom: 1px solid var(--coast-line);
+}
+.report-source h2 {
+  margin: 0;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
 .report-art {
-  height: 125px;
-  background-image: url("./harbor.svg");
-  background-size: cover;
-  background-position: center;
-  border-radius: 17px;
+  display: block;
+  flex: 0 0 72px;
+  height: 72px;
+  background: var(--coast-soft);
+  border-radius: 18px;
+  overflow: hidden;
+}
+.report-art :is(.show-art, .home-jacket, img, svg) {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.report-art .home-jacket .coast-cover-placeholder {
+  display: none;
 }
 .report-coverage,
 .recap-focus {
@@ -144,13 +167,13 @@
 }
 .report-switch button {
   flex: 1;
-  min-height: 35px;
+  min-height: 48px;
   color: var(--coast-muted);
   font-size: 14px;
   border-radius: 30px;
 }
 .report-switch button[aria-pressed="true"] {
-  color: var(--coast-ink);
+  color: var(--coast-focus);
   background: var(--coast-surface);
   box-shadow: var(--coast-selected-shadow);
 }

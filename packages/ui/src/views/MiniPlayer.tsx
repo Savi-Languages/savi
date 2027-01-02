@@ -49,7 +49,11 @@ export function CompactPlayer({
   closeLabel?: string;
 }) {
   return (
-    <section aria-label="Now playing" className="coast-mini">
+    <section
+      aria-label="Now playing"
+      className="coast-mini"
+      data-playing={playing || undefined}
+    >
       <button
         type="button"
         aria-label={blocked || (playing ? "Pause" : "Play")}
