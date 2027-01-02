@@ -29,7 +29,7 @@ export async function practicePlan(args, read) {
   });
   try {
     // Lookups and other ungraded events share the history with reviews.
-    // Inspect at most five grades within the newest 25 activities.
+    // Inspect at most five distinct grades within the newest 25 activities.
     const grades = [];
     const now = Date.now();
     let session;
@@ -43,7 +43,12 @@ export async function practicePlan(args, read) {
           [1, 2, 3, 4].includes(row.rating) &&
           Number.isSafeInteger(row.occurredAtMs) &&
           row.occurredAtMs >= 0 &&
-          row.occurredAtMs <= now
+          row.occurredAtMs <= now &&
+          !grades.some(
+            (grade) =>
+              grade.occurredAtMs === row.occurredAtMs &&
+              grade.rating === row.rating,
+          )
         )
           grades.push(row);
         if (grades.length === 5) break;

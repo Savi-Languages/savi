@@ -140,3 +140,43 @@ test("duplicates and mixed evidence cannot establish repetition", async () => {
   assert.doesNotMatch(JSON.stringify(fallback), /occurredAtMs|replay/);
   assert.equal(mixed.reads.length, 1);
 });
+
+test("duplicate misses cannot hide the next page's grade", async () => {
+  const h = await assistant(
+    [source],
+    [...Array(5).fill(signal), { ...signal, rating: 3, occurredAtMs: 400 }],
+  );
+  const plan = await h.plan("listening");
+  assert.ok(plan.suggestion);
+  assert.doesNotMatch(JSON.stringify(plan), /occurredAtMs|replay/);
+  assert.deepEqual(
+    h.reads.map(({ name, offset }) => [name, offset]),
+    [
+      ["word_history", 0],
+      ["word_history", 5],
+    ],
+  );
+});
+
+test("five distinct misses still bound the evidence window", async () => {
+  const grades = Array.from({ length: 5 }, (_, i) => ({
+    ...signal,
+    occurredAtMs: 500 - i,
+  }));
+  const h = await assistant([source], [
+    ...grades,
+    { ...signal, rating: 3, occurredAtMs: 400 },
+  ]);
+  const plan = await h.plan();
+  assert.equal(plan.previousEvidence.occurredAtMs, 499);
+  const history = h.reads.filter((read) => read.name === "word_history");
+  assert.equal(history.length, 1);
+});
+
+test("a different grade at the same time is still mixed evidence", async () => {
+  const h = await assistant([source], [signal, { ...signal, rating: 4 }]);
+  const plan = await h.plan();
+  assert.ok(plan.suggestion);
+  assert.equal(plan.example, undefined);
+  assert.equal(h.reads.length, 1);
+});
