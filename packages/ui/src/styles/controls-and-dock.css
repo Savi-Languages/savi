@@ -83,11 +83,14 @@ button.coast-load-more {
   background: var(--coast-wash);
   box-shadow: var(--coast-selected-shadow);
 }
+.coast-mini[data-playing] {
+  background: linear-gradient(108deg, var(--coast-wash), var(--coast-soft));
+}
 .coast-mini button {
   color: var(--coast-ink);
   background: transparent;
-  min-height: 46px;
-  min-width: 46px;
+  min-height: 48px;
+  min-width: 48px;
   border: none;
   border-radius: 24px;
   display: grid;

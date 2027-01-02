@@ -1,22 +1,22 @@
-import { Glyph } from "../coast/studio/Glyph";
+import Wordmark from "../brand/Wordmark";
+import EntryScene from "./EntryScene";
+
 export default function WelcomeIntro() {
   return (
     <>
       <div className="welcome-cover">
-        <Glyph name="Harbor" />
+        <EntryScene />
         <strong>
-          <Glyph name="Logo" />
-          soak
+          <Wordmark />
         </strong>
       </div>
       <h1>
-        A story you can
+        Hear a story.
         <br />
-        hear and read.
+        Read along.
       </h1>
       <p>
-        Listen in Japanese. Tap a word as you go, then come back to it in the
-        story.
+        Follow a Japanese story, line by line. Tap a word to see what it means.
       </p>
     </>
   );

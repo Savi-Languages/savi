@@ -7,10 +7,21 @@
       content="width=device-width, initial-scale=1, viewport-fit=cover"
     />
     <meta name="theme-color" content="#0f1115" />
+    <link rel="stylesheet" href="../../packages/ui/src/coast/launch.css" />
+    <link rel="icon" type="image/svg+xml"
+      href="../../packages/shared/brand/light/small.svg" />
+    <link rel="icon" type="image/svg+xml"
+      media="(prefers-color-scheme: dark)"
+      href="../../packages/shared/brand/dark/small.svg" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <title>Soak</title>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div class="soak-launch" role="status" aria-label="Opening Soak">
+        <span class="coast-wave" aria-hidden="true"></span>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

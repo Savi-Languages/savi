@@ -39,13 +39,12 @@ export default function ProviderKeySection({
         </div>
       )}
       {keys?.length ? (
-        <ul className="flex flex-col gap-1.5">
+        <ul className="provider-keys">
           {keys.map((key, index) => (
-            <li
-              key={key.id}
-              className="flex flex-wrap items-center gap-2 text-sm"
-            >
-              {renderDetails(key, index)}
+            <li key={key.id}>
+              <div className="provider-key-info">
+                {renderDetails(key, index)}
+              </div>
               <RemoveProviderKey
                 id={key.id}
                 name={keyName(key)}

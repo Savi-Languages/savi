@@ -1,3 +1,4 @@
+@import "../brand.css";
 @import "./screen/base.css";
 @import "./screen/controls.css";
 @import "./screen/navigation.css";
@@ -7,7 +8,16 @@
 @import "./screen/answers.css";
 @import "./screen/statistics.css";
 @import "./screen/device.css";
+@import "./screen/home.css";
 @import "../../styles/cover-placeholder.css";
+@import "./screen/jacket.css";
+@import "./screen/gallery.css";
+@import "../study-face.css";
+@import "./screen/study.css";
+@import "../stats-scene.css";
+@import "./screen/practice.css";
+@import "../inlet.css";
+@import "./screen/more.css";
 
 @container viewport (min-width:620px) and (max-width:879px) {
   .statsPage .pagehead h1 {

@@ -249,10 +249,11 @@ export function useReaderViewport({
       ...current,
       end: Math.min(doc.sentences.length, current.end + PAGE_SIZE),
     }));
-  const seekWord = useCallback((timeMs: number) => {
+  const seekWord = useCallback((timeMs: number, passage?: number) => {
     setFollow(true);
     void run(async () => {
-      await controller.current?.playFromTime(timeMs);
+      if (passage === undefined) await controller.current?.playFromTime(timeMs);
+      else await controller.current?.playFromSentence(passage);
     });
   }, []);
   const followingAudio =

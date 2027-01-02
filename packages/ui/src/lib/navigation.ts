@@ -200,6 +200,28 @@ export function navigate(route: Route, opts: NavigateOptions = {}): void {
   emit();
 }
 
+/** Only shared screens opened from a known launcher return there. */
+export function sharedPageOrigin() {
+  const state = browser()?.history.state as Partial<EntryState> | null;
+  const path = state?.saviPrev;
+  switch (path) {
+    case "/settings/more":
+      return { path, label: "More", tab: "settings" } as const;
+    case "/settings":
+      return { path, label: "Settings", tab: "settings" } as const;
+    case "/home":
+      return { path, label: "Home", tab: "home" } as const;
+    case "/reading":
+    case "/reading/shows":
+    case "/relisten":
+      return { path, label: "Library", tab: "relisten" } as const;
+  }
+}
+
+export function openedFromMore() {
+  return sharedPageOrigin()?.label === "More";
+}
+
 export function readerOrigin() {
   const state = browser()?.history.state as Partial<EntryState> | null;
   const path = state?.saviPrev;
@@ -222,6 +244,21 @@ export function goBack(): void {
     prev === "/review/immersion"
   )
     target = { page: "review", section: "immersion" };
+  // Import and Downloads are shared by several top-level destinations.
+  // Only return to a known launcher, never to an arbitrary prior route.
+  if (
+    (current.page === "reading" && current.downloads) ||
+    (current.page === "settings" && current.drive)
+  ) {
+    const origin = sharedPageOrigin();
+    if (origin) target = parsePath(origin.path);
+  }
+  if (
+    current.page === "review" &&
+    current.section === "immersion" &&
+    openedFromMore()
+  )
+    target = { page: "settings", more: true };
   if (current.page === "settings" && current.privacy && prev) {
     const source = parsePath(prev);
     if (

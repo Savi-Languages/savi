@@ -161,7 +161,7 @@ export default class KeyBindings {
             (event, subtitle) => {
                 event.preventDefault();
                 event.stopImmediatePropagation();
-                context.seek(subtitle.start / 1000);
+                context.seek(context.subtitleController.autoPauseContext.repeatStart(subtitle) / 1000);
                 if (context.alwaysPlayOnSubtitleRepeat) context.play(true);
             },
             () => context.subtitleController.subtitles.length === 0,

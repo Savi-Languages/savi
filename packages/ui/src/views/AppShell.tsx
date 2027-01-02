@@ -1,3 +1,4 @@
+import Wordmark from "../brand/Wordmark";
 import LibrarySearch from "./LibrarySearch";
 import ReadingDialog from "./ReadingDialog";
 import AddToSoak from "./AddToSoak";
@@ -19,6 +20,7 @@ import ErrorBoundary from "./ErrorBoundary";
 import Icon from "./Icon";
 import {
   navigate,
+  sharedPageOrigin,
   routeToPath,
   PAGE_LABELS,
   PAGES,
@@ -68,7 +70,14 @@ export default function AppShell({
     (route.section === "immersion" ||
       route.section === "chat" ||
       route.section === "scene-history");
-  const active = route.page === "reading" ? "relisten" : route.page;
+  const active =
+    route.page === "reading" && route.downloads
+      ? (sharedPageOrigin()?.tab ?? "relisten")
+      : route.page === "settings" && route.drive
+        ? (sharedPageOrigin()?.tab ?? "settings")
+        : route.page === "reading"
+          ? "relisten"
+          : route.page;
   const main = useRef<HTMLElement>(null);
   const path = routeToPath(route);
   useLayoutEffect(() => {
@@ -241,7 +250,9 @@ export default function AppShell({
           "overflow-y-auto overscroll-contain bg-surface p-3 md:flex"
         }
       >
-        <div className="coast-brand">soak</div>
+        <div className="coast-brand">
+          <Wordmark />
+        </div>
         <button
           title="Import"
           className="desk-import"

@@ -26,7 +26,12 @@ export function PlayerSettings({
 }: SettingsProps) {
   const { speed, setSpeed } = speedControl;
   return (
-    <ReadingDialog title="Player settings" sheet onClose={() => close()}>
+    <ReadingDialog
+      surface="player"
+      title="Player settings"
+      sheet
+      onClose={() => close()}
+    >
       <div className="player-settings-body">
         <section className="player-settings-section" aria-label="Playback mode">
           <h3>Audio</h3>

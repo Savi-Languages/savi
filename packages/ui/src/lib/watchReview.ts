@@ -1,3 +1,4 @@
+import { sentenceWindow } from "@savi/shared/sentence-playback";
 import { ApiError } from "./api";
 import { notifyKnowledgeChanged } from "./knowledgeChanges";
 import { hasReviewTiming } from "./spotifySource";
@@ -118,15 +119,14 @@ export async function reviewAudio(item: WatchReviewItem): Promise<{
       const { resolveEpisodeReadingAudio } =
         await import("./episodeReadingLibrary");
       const audio = await resolveEpisodeReadingAudio(repository, record);
-      return { ...audio, startMs: sentence.startMs, endMs: sentence.endMs };
+      return { ...audio, ...sentenceWindow(sentence.startMs, sentence.endMs) };
     }
     const blob = await loadReadingAudio(repository, record);
     if (!blob) return null;
     const url = URL.createObjectURL(blob);
     return {
       url,
-      startMs: sentence.startMs,
-      endMs: sentence.endMs,
+      ...sentenceWindow(sentence.startMs, sentence.endMs),
       revoke: () => URL.revokeObjectURL(url),
     };
   }
@@ -141,7 +141,11 @@ export async function reviewAudio(item: WatchReviewItem): Promise<{
         item.lineStartMs,
         item.lineText,
       );
-      if (span) return { ...(await resolveAudioUrl(episode)), ...span };
+      if (span)
+        return {
+          ...(await resolveAudioUrl(episode)),
+          ...sentenceWindow(span.startMs, span.endMs),
+        };
     } catch {
       // A pruned local take can still have a playable native or Drive copy.
     }

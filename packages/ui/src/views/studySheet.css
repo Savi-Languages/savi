@@ -156,7 +156,7 @@ dialog.coast-dialog[open]
   background: var(--coast-accent);
 }
 
-dialog.coast-dialog.reading-dialog[open] button[data-completed]:disabled {
+dialog.coast-dialog[data-reader][open] button[data-completed]:disabled {
   opacity: 1;
   color: var(--coast-focus);
   background: var(--coast-wash);
@@ -166,7 +166,7 @@ dialog.coast-dialog.reading-dialog[open]
   button[data-completed]:disabled {
   background: transparent;
 }
-dialog.coast-dialog.reading-dialog[open] button[data-completed]::before {
+dialog.coast-dialog[data-reader][open] button[data-completed]::before {
   content: "";
   display: inline-block;
   width: 11px;

@@ -6,15 +6,19 @@ import "../coast/episodes.css";
 export function ShowHeading({
   title,
   count,
+  returnTo = "Library",
   language,
+  lang,
   showKey,
   captureId,
   back,
   children,
 }: {
   title: string;
-  count: number;
+  count?: number;
+  returnTo?: string;
   language?: string;
+  lang?: string;
   showKey?: string;
   captureId?: string | null;
   back: () => void;
@@ -24,31 +28,33 @@ export function ShowHeading({
     <header className="coast-series">
       <button type="button" aria-label="Back to shows" onClick={back}>
         <Icon name="back" size={20} />
-        <span aria-hidden="true">Library</span>
+        <span aria-hidden="true">{returnTo}</span>
       </button>
-      {showKey === "" ? null : showKey ? (
-        <ShowArtwork
-          showKey={showKey}
-          title={title}
-          captureId={captureId}
-          coast
-          landscape
-        />
-      ) : (
-        <span data-coast-art="" className="coast-landscape">
-          <span className="coast-cover-placeholder">{title.slice(0, 1)}</span>
-        </span>
-      )}
-      <h1>{title}</h1>
-      {showKey === "" ? (
-        <div>Recordings without a show</div>
-      ) : (
-        <div>
-          {count} {count === 1 ? "episode" : "episodes"}
-          {language && " · " + language}
-          {children}
+      <div className="series-banner">
+        {showKey ? (
+          <ShowArtwork
+            showKey={showKey}
+            title={title}
+            captureId={captureId}
+            coast
+            jacket
+          />
+        ) : null}
+        <div className="series-caption">
+          <h1 tabIndex={-1} lang={lang}>
+            {title}
+          </h1>
+          <span>
+            {showKey === ""
+              ? "Recordings without a show"
+              : count === undefined
+                ? "Episodes"
+                : count + (count === 1 ? " episode" : " episodes")}
+            {language && showKey !== "" && " · " + language}
+          </span>
         </div>
-      )}
+      </div>
+      {children}
     </header>
   );
 }

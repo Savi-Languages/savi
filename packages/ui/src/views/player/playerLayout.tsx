@@ -104,7 +104,7 @@ interface PlayerLayoutOptions {
   artwork: Pick<ReturnType<typeof useEpisodeArtwork>, "artworkUrl">;
   transcriptPaper: Pick<
     ReturnType<typeof createPlayerTranscriptPaper>,
-    "renderTranscriptPaper"
+    "renderTranscriptPaper" | "listeningWords"
   >;
   position: Pick<ReturnType<typeof usePlayerPosition>, "displayedDurationMs">;
   speedState: Pick<
@@ -171,7 +171,7 @@ export function renderPlayerLayout({
   const { setAudioUrlNonce } = source;
   const { audioBlocked, sourceLang } = element;
   const { artworkUrl } = artwork;
-  const { renderTranscriptPaper } = transcriptPaper;
+  const { renderTranscriptPaper, listeningWords } = transcriptPaper;
   const { displayedDurationMs } = position;
   const { cycleSpeed, speed } = speedState;
 
@@ -312,12 +312,17 @@ export function renderPlayerLayout({
             action={{ ...action, disabled: audioBlocked }}
             cover={{ url: artworkUrl, title: episode.title ?? "" }}
           >
-            <button lang={sourceLang ?? "und"} onClick={() => setListen(false)}>
-              {selectedCue?.text ?? sidecar.lines[0]?.text}
-            </button>
+            {listeningWords() ?? (
+              <button
+                lang={sourceLang ?? "und"}
+                onClick={() => setListen(false)}
+              >
+                {selectedCue?.text ?? sidecar.lines[0]?.text}
+              </button>
+            )}
           </Listening>
         )}
-        {renderTranscriptPaper()}
+        {renderTranscriptPaper(artworkUrl)}
 
         {findDialog}
         {momentDialog}

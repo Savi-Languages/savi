@@ -68,14 +68,6 @@
 }
 
 :root {
-  --coast-on-art: #ffffff;
-  --coast-on-paper: #1045b8;
-  --coast-destructive-fill: #bd3548;
-  --coast-chart-watch: #90bfff;
-  --coast-chart-review: #009f8c;
-  --coast-night-bg: #091524;
-  --coast-night-text: #f4f8ff;
-  --coast-scrim-ink: #101e33;
   --coast-control: 48px;
   --coast-space-1: 4px;
   --coast-space-2: 8px;
@@ -207,6 +199,19 @@
   --coast-studio-background-22: canvas;
   --coast-studio-outline-color-23: graytext;
 }
+/* Shared artwork colors also apply inside Studio’s shadow root. */
+:root,
+[data-coast-studio] {
+  --coast-on-art: #ffffff;
+  --coast-on-paper: #1045b8;
+  --coast-destructive-fill: #bd3548;
+  --coast-chart-watch: #90bfff;
+  --coast-chart-review: #009f8c;
+  --coast-night-bg: #091524;
+  --coast-night-text: #f4f8ff;
+  --coast-scrim-ink: #101e33;
+}
+
 [data-coast-studio],
 [data-coast-art],
 .auth.entry {
@@ -277,4 +282,32 @@
   :root {
     --coast-sheet-height: 70dvh;
   }
+}
+
+/* Shared illustrated inlets retain their palette as the sky changes. */
+.coast-inlet {
+  --coast-inlet-sky: #c2e4ff;
+  --coast-inlet-sun: #ffcc42;
+  --coast-inlet-foam: #fff;
+  --coast-inlet-moon: #ffebb6;
+  --coast-inlet-mist: #87caff;
+  --coast-inlet-hills: #4395ff;
+  --coast-inlet-sea: #216eef;
+  --coast-inlet-glint: #9edcff;
+  --coast-inlet-rock: #124cbc;
+  --coast-inlet-pine: #0b357e;
+  --coast-inlet-meadow: #019286;
+  --coast-inlet-roof: #ff5c32;
+}
+
+:is([data-coast="dark"], [data-theme="dark"]) .entry-scene {
+  --coast-inlet-sky: #102a50;
+  --coast-inlet-mist: #29548b;
+  --coast-inlet-hills: #224587;
+  --coast-inlet-sea: #174492;
+  --coast-inlet-glint: #739fde;
+  --coast-inlet-rock: #112f69;
+  --coast-inlet-pine: #081e42;
+  --coast-inlet-meadow: #106667;
+  --coast-inlet-foam: #e6f4ff;
 }

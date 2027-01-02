@@ -1,9 +1,9 @@
+import { EpisodeSummary } from "./EpisodeSummary";
 import { EpisodeCover } from "../ShowArtwork";
 import PlaybackSource from "../PlaybackSource";
 import { navigate } from "../../lib/navigation";
 import { readingEpisodeKey } from "../../lib/episodeReading";
 import { readingProgress, useEpisodeReading } from "../useEpisodeReading";
-import LoadingLabel from "../LoadingLabel";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useAppLang, langName } from "../../lib/appLang";
 import { trackAnalyticsEvent } from "../../lib/analytics";
@@ -15,8 +15,8 @@ import {
 } from "../../lib/driveLibrary";
 import { bumpLibrary, useLibraryRevision } from "../../lib/libraryRevision";
 import {
-  cleanTitle,
   compareEpisodesLatestFirst,
+  episodeSubtitle,
   displayTitle,
 } from "../../lib/episodeDisplay";
 import { nativeEpisodeDownloads } from "../../lib/episodeDownloads";
@@ -254,13 +254,7 @@ export function EpisodeRows({
       {rows.map((ep) => {
         const key = readingEpisodeKey(ep);
         const title = label(ep);
-        // Only expand a bare season code when the capture has a named episode.
-        const clean = cleanTitle(ep.title);
-        const subtitle =
-          /^S\d+E\d+$/i.test(title) &&
-          clean.toLowerCase().startsWith(title.toLowerCase())
-            ? clean.slice(title.length).match(/^\s*[-–—:·]\s*(.+)$/)?.[1]
-            : undefined;
+        const subtitle = episodeSubtitle(title, ep.title);
         const language = ep.lang && langName(ep.lang);
         const fullTitle = subtitle ? title + " · " + subtitle : title;
         const name = language ? fullTitle + " · " + language : fullTitle;
@@ -275,7 +269,6 @@ export function EpisodeRows({
           elapsed < ep.durationMs
             ? ep.durationMs - elapsed
             : 0;
-        const episodeNumber = subtitle && /^S0*1E(\d+)$/i.exec(title)?.[1];
         const readEpisode = () =>
           void reading.open({
             ...ep,
@@ -291,41 +284,17 @@ export function EpisodeRows({
               disabled={opening}
               aria-busy={opening}
             >
-              <span className="coast-landscape" data-coast-art="">
-                <EpisodeCover episode={ep} />
-              </span>
-              <span>
-                <span className="episode-title">
-                  {subtitle || title}
-                  {subtitle && <span className="sr-only"> {title}</span>}
-                </span>
-                <span className="episode-meta">
-                  {episodeNumber
-                    ? "Episode " + Number(episodeNumber) + " · "
-                    : subtitle
-                      ? title + " · "
-                      : ""}
-                  {remaining
-                    ? formatDuration(remaining) + " left"
-                    : formatDuration(ep.durationMs)}
-                  {language && showLanguage && (
-                    <span lang={ep.lang ?? undefined}> {language}</span>
-                  )}
-                  {ep.source === "drive" && " · Drive"}
-                </span>
-                {opening ? (
-                  <LoadingLabel>Opening…</LoadingLabel>
-                ) : remaining ? (
-                  <progress
-                    className="coast-episode-progress"
-                    aria-label="Listening progress"
-                    value={elapsed}
-                    max={ep.durationMs}
-                  />
-                ) : (
-                  progress && <small>{progress}</small>
-                )}
-              </span>
+              <EpisodeSummary
+                episode={ep}
+                title={title}
+                subtitle={subtitle}
+                language={showLanguage ? language : null}
+                opening={opening}
+                remaining={remaining}
+                elapsed={elapsed}
+                progress={progress}
+                finished={!!progress && !!book?.progress.finished}
+              />
             </button>
             <button
               type="button"

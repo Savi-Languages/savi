@@ -1,358 +1,5 @@
-.settings-group {
-  min-width: 0;
-  border-bottom: 1px solid var(--color-border);
-}
-.settings-group > :is(.pref-row, summary),
-.settings-entry {
-  display: grid;
-  grid-template-columns: 22px minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 14px;
-  padding: 12px 4px;
-  min-height: 56px;
-  font-size: 1rem;
-  font-weight: 550;
-  cursor: pointer;
-  list-style: none;
-}
-.settings-group > :is(.pref-row, summary)::-webkit-details-marker {
-  display: none;
-}
-.settings-group > :is(.pref-row, summary) > svg,
-.settings-entry > svg {
-  color: var(--color-muted);
-}
-.settings-group > :is(.pref-row, summary)::after,
-.settings-entry::after {
-  content: "";
-  width: 8px;
-  height: 8px;
-  margin-right: 8px;
-  border: solid var(--color-muted);
-  border-width: 0 1.5px 1.5px 0;
-  transform: rotate(-45deg);
-}
+@import "./settingsGroupControls.css";
 
-.settings-group-body {
-  display: grid;
-  min-width: 0;
-  gap: 16px;
-  padding: 0 4px 18px;
-}
-.settings-group > :is(.pref-row, summary):focus-visible {
-  outline: 2px solid var(--color-accent);
-  outline-offset: -2px;
-  border-radius: 8px;
-}
-.settings-page > header {
-  margin-block-end: 22px;
-}
-.settings-language {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 8px 12px;
-  padding: 12px 12px 12px 16px;
-  margin-block-end: 14px;
-  border-radius: var(--radius-card);
-  background: var(--color-surface);
-}
-.settings-language > p {
-  grid-column: 1 / -1;
-}
-.settings-page > button:last-child {
-  margin-block: 24px 12px;
-}
-.settings-group-body > section {
-  min-width: 0;
-}
-.settings-page .settings-group-body {
-  gap: 12px;
-}
-.settings-entry {
-  width: 100%;
-  border-bottom: 1px solid var(--color-border);
-  text-align: start;
-}
-.settings-item {
-  display: grid;
-  gap: 8px;
-  padding: 16px;
-  border-radius: var(--radius-card);
-  background: var(--color-surface);
-}
-.settings-toggle {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 12px;
-  min-height: 48px;
-  font-size: 14px;
-  font-weight: 550;
-  cursor: pointer;
-}
-.settings-page :is(select, input[type="range"]),
-.settings-key-form :is(input, select, button) {
-  min-height: 48px;
-}
-.settings-key-form {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
-  align-items: end;
-  gap: 12px 16px;
-  border-block-start: 1px solid var(--color-border);
-  padding-block-start: 12px;
-}
-.settings-key-form label,
-.settings-models label {
-  display: grid;
-  gap: 6px;
-  min-width: 0;
-  font-size: 14px;
-  color: var(--color-muted);
-}
-.settings-key-form > :is(p, div) {
-  grid-column: 1 / -1;
-}
-.settings-key-form :is(input, select) {
-  width: 100%;
-  min-width: 0;
-  padding: 8px 12px;
-  border: 1px solid var(--color-border);
-  border-radius: 8px;
-  background: var(--color-bg);
-  color: var(--color-text);
-}
-.settings-key-trigger,
-.settings-key-actions button {
-  min-height: 48px;
-  padding-inline: 12px;
-  border-radius: 8px;
-  color: var(--color-accent);
-  font-size: 0.9rem;
-  font-weight: 550;
-}
-.settings-key-trigger {
-  border: 1px solid var(--color-border);
-}
-.settings-key-trigger[aria-expanded="true"] {
-  margin-block-end: 12px;
-}
-.settings-key-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 8px;
-}
-.settings-key-actions button[type="submit"] {
-  background: var(--color-accent);
-  color: var(--color-accent-ink);
-}
-.settings-key-actions button:disabled {
-  color: var(--color-muted);
-  background: var(--color-surface-2);
-}
-.settings-key-editor > [role="status"]:not(:empty) {
-  display: block;
-  margin-block-start: 6px;
-}
-.settings-key-removal {
-  min-width: 0;
-  max-width: 100%;
-  margin-inline-start: auto;
-}
-.settings-key-removal button:first-child {
-  color: var(--color-danger);
-}
-.settings-models {
-  display: grid;
-  gap: 12px;
-  border-top: 1px solid var(--color-border);
-  padding-top: 12px;
-}
-.settings-models h3 {
-  font-size: 0.95rem;
-  font-weight: 600;
-}
-.settings-models p {
-  font-size: 0.875rem;
-  color: var(--color-muted);
-}
-.settings-models :is(input, select) {
-  width: 100%;
-  min-height: 48px;
-  min-width: 0;
-}
-.media-filters {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
-  gap: 12px 16px;
-  font-size: 0.9rem;
-}
-.media-filters > label,
-.media-sort {
-  display: grid;
-  gap: 4px;
-  color: var(--color-muted);
-}
-.media-sort {
-  grid-template-columns: minmax(0, 1fr) auto;
-}
-.media-sort label {
-  grid-column: 1 / -1;
-}
-.media-filters :is(select, input, button) {
-  min-height: 48px;
-  min-width: 48px;
-  width: 100%;
-}
-@media (max-width: 640px) {
-  .media-filters {
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
-  }
-  .media-sort {
-    grid-column: 1 / -1;
-  }
-}
-
-.settings-page {
-  padding-inline: 24px;
-}
-.settings-search {
-  margin-bottom: 18px;
-  padding: 0 16px;
-  height: 46px;
-  border-radius: 13px;
-  background: var(--color-surface);
-  font-size: 16px;
-  color: inherit;
-}
-.settings-page .settings-group > :is(.pref-row, summary) {
-  grid-template-columns: 36px minmax(0, 1fr) auto;
-  padding: 9px 0;
-  gap: 12px;
-  font-weight: 600;
-}
-.settings-page .settings-group > :is(.pref-row, summary) > svg {
-  width: 36px;
-  height: 36px;
-  padding: 8px;
-  border-radius: 11px;
-  color: var(--color-accent);
-  background: color-mix(in srgb, var(--color-accent) 9%, transparent);
-}
-
-.preferences-back {
-  display: flex;
-  align-items: center;
-  width: 44px;
-  height: 44px;
-}
-.settings-page > header h1 {
-  font:
-    700 32px/1.2 DM,
-    sans-serif;
-  letter-spacing: -0.04em;
-}
-.pref-find {
-  position: relative;
-  color: var(--coast-muted);
-}
-.pref-find svg {
-  position: absolute;
-  left: 14px;
-  top: 14px;
-}
-.pref-find input {
-  background: var(--coast-soft);
-  padding-left: 40px;
-  width: 100%;
-  color: var(--coast-ink);
-}
-.pref-toggle:not([hidden]),
-.settings-page .settings-language {
-  display: grid;
-  grid-template-columns: 36px 1fr auto;
-  gap: 12px;
-  align-items: center;
-  min-height: 56px;
-  font-weight: 600;
-  padding: 8px 0;
-  margin: 0;
-  border-bottom: 1px solid var(--coast-line);
-  border-radius: 0;
-  background: none;
-}
-.settings-page .settings-language label {
-  font-size: 16px;
-  color: inherit;
-  font-weight: 600;
-}
-.pref-toggle svg,
-.settings-language svg {
-  width: 36px;
-  height: 36px;
-  padding: 8px;
-  background: color-mix(in srgb, var(--coast-focus) 9%, transparent);
-  color: var(--coast-focus);
-  border-radius: 11px;
-}
-.pref-toggle input,
-.settings-page
-  dialog[data-page]
-  .settings-group-body
-  label
-  > input[type="checkbox"] {
-  appearance: none;
-  width: 45px;
-  height: 26px;
-  border-radius: 22px;
-  background: var(--coast-switch);
-  padding: 3px;
-  cursor: pointer;
-}
-.pref-toggle input::before,
-.settings-page
-  dialog[data-page]
-  .settings-group-body
-  label
-  > input[type="checkbox"]::before {
-  content: "";
-  display: block;
-  background: var(--coast-on-accent);
-  border-radius: 50%;
-  width: 20px;
-  height: 20px;
-}
-.pref-toggle input:checked,
-.settings-page
-  dialog[data-page]
-  .settings-group-body
-  label
-  > input[type="checkbox"]:checked {
-  background: var(--coast-switch-active);
-}
-.pref-toggle input:checked::before,
-.settings-page
-  dialog[data-page]
-  .settings-group-body
-  label
-  > input[type="checkbox"]:checked::before {
-  transform: translateX(19px);
-}
-.pref-subtitle {
-  font-size: 19px;
-  font-weight: 650;
-  margin: 24px 0 10px;
-}
-
-.settings-group > :is(.pref-row, summary) {
-  width: 100%;
-  text-align: left;
-  background: none;
-  border: 0;
-  color: inherit;
-}
 dialog.coast-dialog:not([open]) {
   display: none;
 }
@@ -433,6 +80,12 @@ dialog.coast-dialog:not([open]) {
   font-size: 14px;
 }
 @media (forced-colors: active) {
+  .drive-sync label.settings-toggle > input[role="switch"],
+  .settings-page
+    dialog[data-page]
+    .settings-group-body
+    label
+    > input[type="checkbox"],
   .settings-page input[type="checkbox"] {
     appearance: auto;
   }
@@ -445,9 +98,9 @@ dialog.coast-dialog:not([open]) {
 }
 
 .settings-page.background-page {
-  width: min(100%, 762px);
+  width: min(100%, 740px);
   margin: 0 auto;
-  padding-block: 18px;
+  padding: 0 clamp(18px, 6vw, 28px) 42px;
   font:
     400 16px/1.5 DM,
     system-ui,
@@ -480,11 +133,13 @@ dialog.coast-dialog:not([open]) {
 }
 .background-page .back-settings {
   display: flex;
-  gap: 8px;
+  width: fit-content;
+  gap: 6px;
   align-items: center;
-  min-height: 44px;
+  min-height: var(--coast-control);
   font-size: 14px;
-  color: var(--coast-muted);
+  font-weight: 600;
+  color: var(--coast-focus);
 }
 .background-page .settings-group-body > .settings-key-trigger {
   justify-self: start;
@@ -492,10 +147,38 @@ dialog.coast-dialog:not([open]) {
   background: none;
   padding-inline: 0;
 }
-@media (width>=1106px) {
-  .background-page .back-settings {
-    position: absolute;
-    top: 16px;
-    left: 284px;
-  }
+
+.provider-keys > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding-block: 10px;
+  font-size: 14px;
+}
+.provider-keys > li + li {
+  border-top: 1px solid var(--coast-line);
+}
+.provider-key-info {
+  flex: 1 1 132px;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 10px;
+  overflow-wrap: anywhere;
+}
+.provider-key-info span:first-child {
+  width: auto;
+}
+.provider-key-info code {
+  color: var(--coast-muted);
+  background: none;
+  padding: 0;
+}
+.provider-key-info code:not(:first-child) {
+  flex-basis: 100%;
+}
+.provider-keys .settings-key-actions {
+  justify-content: flex-end;
 }

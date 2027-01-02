@@ -35,7 +35,7 @@ it("plays a local matching recording without waiting for Drive", async () => {
       episodeId: "netflix:81766263",
       lineStartMs: 788688,
     } as WatchReviewItem),
-  ).toEqual({ url: "local-audio", startMs: 185000, endMs: 189000 });
+  ).toEqual({ url: "local-audio", startMs: 184650, endMs: 189200 });
   expect(mocks.files).not.toHaveBeenCalled();
 });
 
@@ -62,6 +62,6 @@ it(
       lineStartMs: 100,
     } as WatchReviewItem);
     expect(mocks.files).toHaveBeenCalledWith("netflix:100");
-    expect(result).toEqual({ url: "drive-audio", startMs: 5, endMs: 55 });
+    expect(result).toEqual({ url: "drive-audio", startMs: 0, endMs: 255 });
   },
 );

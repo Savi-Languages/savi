@@ -7,7 +7,13 @@ import ReaderAppearance from "./ReaderAppearance";
 import LearningLanguage from "./LearningLanguage";
 import Icon from "./Icon";
 import { changeAppearance, changeMotion } from "../lib/appearance";
-import { goBack, navigate } from "../lib/navigation";
+import "../coast/preferences.css";
+import {
+  goBack,
+  navigate,
+  openedFromMore,
+  sharedPageOrigin,
+} from "../lib/navigation";
 import Appearance from "./Appearance";
 import VocabularySetup from "./VocabularySetup";
 import TargetSettingsSection from "./TargetSettingsSection";
@@ -199,6 +205,11 @@ export default function SettingsPage({
       }
     />
   );
+  const back = drive
+    ? sharedPageOrigin()?.label
+    : openedFromMore()
+      ? "More"
+      : undefined;
   if (drive)
     return (
       <div
@@ -206,23 +217,34 @@ export default function SettingsPage({
           "settings-page coast-drive " + "mx-auto flex max-w-2xl flex-col p-6"
         }
       >
-        <button className="preferences-back" aria-label="Back" onClick={goBack}>
-          <Icon name="back" size={20} />
+        <button
+          className="preferences-back"
+          aria-label={back ? "Back to " + back : "Back"}
+          onClick={goBack}
+        >
+          <Icon name="back" size={18} />
+          {back ?? "Back"}
         </button>
         <PageHeader title="Google Drive audio" />
         {audioSettings}
       </div>
     );
   return (
-    <div className="settings-page mx-auto flex max-w-2xl flex-col p-4 md:p-6">
-      <button className="preferences-back" aria-label="Back" onClick={goBack}>
-        <Icon name="back" size={20} />
+    <div className="settings-page more-preferences">
+      <button
+        className="preferences-back"
+        aria-label={back ? "Back to " + back : "Back"}
+        onClick={goBack}
+      >
+        <Icon name="back" size={18} />
+        {back ?? "Back"}
       </button>
       <PageHeader title="Settings" />
       {choosing && <LearningLanguage close={() => setChoosing(false)} />}
       <SearchField
         input={{
           className: "settings-search",
+          id: "preference-search",
           placeholder: "Find a preference",
           "aria-label": "Find a preference",
           value: query,
@@ -247,46 +269,48 @@ export default function SettingsPage({
           status={status}
           signOut={onSignOut}
         />
-        <div hidden={!"learning language".includes(filter)}>
-          <section className="settings-group">
-            <button className="pref-row" onClick={() => setChoosing(true)}>
-              <Icon name="globe" size={20} />
-              <span>
-                Learning language
-                <small className="block text-muted">{langName(lang)}</small>
-              </span>
-            </button>
+        <div className="quick-preferences">
+          <div hidden={!"learning language".includes(filter)}>
+            <section className="settings-group">
+              <button className="pref-row" onClick={() => setChoosing(true)}>
+                <Icon name="globe" size={20} />
+                <span>
+                  Learning language
+                  <small className="block text-muted">{langName(lang)}</small>
+                </span>
+              </button>
 
-            {(lang === "ko" || lang === "zh") && (
-              <p className="text-sm text-muted">
-                Encounters are recorded. Word coverage is unavailable in this
-                language.
-              </p>
-            )}
-          </section>
-          {languagePack}
+              {(lang === "ko" || lang === "zh") && (
+                <p className="text-sm text-muted">
+                  Encounters are recorded. Word coverage is unavailable in this
+                  language.
+                </p>
+              )}
+            </section>
+            {languagePack}
+          </div>
+          <PreferenceSwitch
+            className="pref-toggle"
+            hidden={!"night mode".includes(filter)}
+            checked={night}
+            onChange={(checked) => changeAppearance(checked ? "dark" : "light")}
+          >
+            <Icon name="moon" size={20} />
+            Night mode
+          </PreferenceSwitch>
+          <PreferenceSwitch
+            className="pref-toggle"
+            hidden={!"reduce motion".includes(filter)}
+            checked={motion}
+            onChange={(checked) => {
+              setMotion(checked);
+              changeMotion(checked);
+            }}
+          >
+            <Icon name="sliders" size={20} />
+            Reduce motion
+          </PreferenceSwitch>
         </div>
-        <PreferenceSwitch
-          className="pref-toggle"
-          hidden={!"night mode".includes(filter)}
-          checked={night}
-          onChange={(checked) => changeAppearance(checked ? "dark" : "light")}
-        >
-          <Icon name="moon" size={20} />
-          Night mode
-        </PreferenceSwitch>
-        <PreferenceSwitch
-          className="pref-toggle"
-          hidden={!"reduce motion".includes(filter)}
-          checked={motion}
-          onChange={(checked) => {
-            setMotion(checked);
-            changeMotion(checked);
-          }}
-        >
-          <Icon name="sliders" size={20} />
-          Reduce motion
-        </PreferenceSwitch>
         {!filter && <h2 className="pref-subtitle">Study</h2>}
 
         <SettingsGroup
@@ -450,6 +474,15 @@ export default function SettingsPage({
         ) : (
           practice
         )}
+        {mobile && mobileCapture && (
+          <div
+            className="settings-group capture-preference"
+            hidden={!"record device audio capture".includes(filter)}
+          >
+            {mobileCapture}
+          </div>
+        )}
+        {!filter && <h2 className="pref-subtitle">Services</h2>}
         <SettingsGroup
           title="AI providers"
           keywords="models keys"
@@ -474,7 +507,19 @@ export default function SettingsPage({
           <ConnectionHelp drive />
         </SettingsGroup>
       </PreferenceFilter.Provider>
-      {mobile && mobileCapture}
+      {filter && (
+        <div className="pref-empty" role="status">
+          No matching preferences
+          <button
+            onClick={() => {
+              setQuery("");
+              document.getElementById("preference-search")?.focus();
+            }}
+          >
+            Clear search
+          </button>
+        </div>
+      )}
     </div>
   );
 }

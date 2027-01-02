@@ -1,0 +1,73 @@
+/* Swell. The same rules run inside the Studio shadow root and the hosts. */
+:root,
+[data-coast="dark"],
+[data-theme="dark"] {
+  --soak-day: none;
+  --soak-night: block;
+  --soak-mark: url("../../../shared/brand/dark/mark.svg");
+  --soak-loop: url("../../../shared/brand/dark/loop.svg");
+  --soak-toolbar: url("../../../shared/brand/dark/toolbar.svg");
+}
+
+[data-coast="light"],
+[data-theme="light"] {
+  --soak-day: block;
+  --soak-night: none;
+  --soak-mark: url("../../../shared/brand/light/mark.svg");
+  --soak-loop: url("../../../shared/brand/light/loop.svg");
+  --soak-toolbar: url("../../../shared/brand/light/toolbar.svg");
+}
+
+.soak-wordmark,
+.soak-symbol,
+.coast-wave,
+.savi-loading-mark {
+  display: inline-block;
+  flex: none;
+  width: 1.5em;
+  aspect-ratio: 1;
+  vertical-align: middle;
+  background-image: var(--soak-mark);
+  background-position: center;
+  background-size: contain;
+  background-repeat: no-repeat;
+}
+.soak-wordmark {
+  width: 100px;
+  aspect-ratio: 387 / 128;
+  background-image: none;
+  line-height: 0;
+}
+.soak-wordmark > span {
+  width: 100%;
+  height: 100%;
+}
+.soak-wordmark > [data-tone="light"] {
+  display: var(--soak-day);
+}
+.soak-wordmark > [data-tone="dark"] {
+  display: var(--soak-night);
+}
+.soak-symbol {
+  width: 24px;
+  background-image: var(--soak-toolbar);
+}
+.soak-library-wait {
+  display: grid;
+  width: 100%;
+  height: 100%;
+  place-items: center;
+}
+.soak-library-wait .coast-wave {
+  width: 58px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .coast-wave,
+  .savi-loading-mark {
+    background-image: var(--soak-still, var(--soak-loop));
+  }
+}
+/* Custom properties cross the shadow boundary in Studio. */
+[data-reduce-motion] {
+  --soak-still: var(--soak-mark);
+}

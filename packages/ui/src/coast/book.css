@@ -1,2 +1,6 @@
 @import "./book-reader.css";
 @import "./book-listening.css";
+@import "./studio/screen/jacket.css";
+@import "./reader-controls.css";
+@import "./reader-tools.css";
+@import "./reader-study.css";

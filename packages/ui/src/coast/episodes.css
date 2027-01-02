@@ -1,106 +1,5 @@
-.library-episodes:has(.coast-series) {
-  max-width: 758px;
-  margin: auto;
-  padding: 0 24px 36px;
-  font-family: DM, system-ui, sans-serif;
-}
-.coast-series {
-  display: flex;
-  flex-direction: column;
-  gap: 0;
-  padding: 0 0 17px;
-  border-bottom: 1px solid var(--coast-line);
-}
-.coast-series > button {
-  display: grid;
-  place-items: center;
-  margin-left: -13px;
-  height: 48px;
-  width: 48px;
-  margin-bottom: 4px;
-}
-.coast-series > .show-art,
-.coast-series > .coast-landscape {
-  display: block;
-  width: 100%;
-  aspect-ratio: 364/145;
-  height: auto;
-  max-height: 272px;
-  overflow: hidden;
-  border-radius: 17px;
-  margin-bottom: 18px;
-}
-.coast-landscape > svg {
-  width: 100%;
-  height: 100%;
-}
-.coast-series h1 {
-  font-size: 26px;
-  font-weight: 680;
-  letter-spacing: -0.035em;
-  line-height: 1.3;
-  overflow-wrap: anywhere;
-}
-.coast-series > div {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  color: var(--coast-muted);
-  margin-top: 10px;
-  font-size: 15px;
-}
-.coast-series > div select {
-  margin-left: auto;
-  max-width: 52%;
-}
-.library-episodes .episode-card.coast-episode {
-  grid-template-columns: minmax(0, 1fr) 48px;
-  gap: 6px;
-  padding: 16px 0;
-  border-color: var(--coast-line);
-}
-.coast-episode > .episode-summary {
-  display: grid;
-  align-items: center;
-  grid-template-columns: 74px minmax(0, 1fr);
-  gap: 16px;
-  font-family: DM, system-ui, sans-serif;
-}
-.coast-episode .coast-landscape {
-  display: block;
-  width: 74px;
-  height: 74px;
-  overflow: hidden;
-  border-radius: 14px;
-}
-.coast-episode .episode-title {
-  display: block;
-  font-size: 17px;
-  line-height: 1.4;
-  letter-spacing: -0.02em;
-  font-weight: 640;
-  overflow-wrap: anywhere;
-}
-.coast-episode .episode-meta {
-  display: block;
-  margin-top: 6px;
-  line-height: 1.45;
-  font-size: 14px;
-  color: var(--coast-muted);
-}
-.coast-episode .episode-read small {
-  display: block;
-  color: var(--coast-focus);
-  font-size: 13px;
-}
-.coast-episode .coast-overflow {
-  width: 48px;
-  height: 48px;
-  color: var(--coast-muted);
-  font-size: 21px;
-  justify-self: end;
-  margin-right: 0;
-}
+@import "./series.css";
+
 dialog.coast-dialog[open]:has(.coast-recording) > div > header {
   padding-bottom: 0;
 }
@@ -156,16 +55,6 @@ dialog.coast-dialog
   height: 40px;
   border-radius: 12px;
   background: var(--coast-soft);
-}
-@media (max-width: 360px) {
-  .coast-episode > .episode-summary {
-    grid-template-columns: 56px 1fr;
-    gap: 10px;
-  }
-  .coast-episode .coast-landscape {
-    width: 56px;
-    height: 56px;
-  }
 }
 
 .source-heading {
@@ -230,14 +119,6 @@ dialog.coast-dialog[open] .source-choices button.coast-sheet-row::after {
   background: var(--coast-accent);
 }
 
-.coast-series > button > span {
-  display: none;
-}
-.coast-series > .show-art > svg {
-  display: block;
-  width: 100%;
-  height: 100%;
-}
 @media (min-width: 60rem) {
   .coast-shell > main:has(.coast-series) > .desk-tools {
     height: 76px;
@@ -259,54 +140,5 @@ dialog.coast-dialog[open] .source-choices button.coast-sheet-row::after {
   }
   .coast-shell > main:has(.coast-series) > .desk-tools button:first-child {
     background: var(--coast-soft);
-  }
-  .library-episodes:has(> .coast-series):has(> .episode-list) {
-    display: grid;
-    max-width: 1250px;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    column-gap: 7.15%;
-    align-items: start;
-    padding: 34px 4.6% 48px;
-  }
-  .library-episodes:has(> .episode-list) > .coast-series {
-    grid-column: 1;
-    grid-row: 1 / span 2;
-    border-bottom: none;
-    position: relative;
-  }
-  .library-episodes:has(> .episode-list) > .coast-series > button {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    position: absolute;
-    top: -96px;
-    margin: 0;
-    width: auto;
-    font-size: 14px;
-  }
-  .library-episodes:has(> .episode-list) > .coast-series > button > span {
-    display: inline;
-  }
-  .coast-series > :is(.show-art, .coast-landscape) {
-    aspect-ratio: 1.74;
-    max-height: none;
-    margin-bottom: 24px;
-  }
-  .coast-series h1 {
-    font-size: 31px;
-  }
-  .library-episodes:has(> .coast-series) > .episode-list {
-    grid-column: 2;
-    min-width: 0;
-  }
-  .library-episodes .episode-card.coast-episode {
-    padding-block: 18px;
-  }
-  .coast-episode > .episode-summary {
-    grid-template-columns: 82px minmax(0, 1fr);
-  }
-  .coast-episode .coast-landscape {
-    width: 82px;
-    height: 82px;
   }
 }

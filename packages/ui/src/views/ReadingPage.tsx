@@ -1,4 +1,4 @@
-import { TitleAndDescription } from "./TitleAndDescription";
+import { ShelfSeries, ShelfMeter } from "./library/ShelfSeries";
 import BookCover from "./BookCover";
 import { readingPercent, type ReadingSummary } from "../lib/reading";
 import Downloads from "./Downloads";
@@ -9,6 +9,7 @@ import LoadingLabel from "./LoadingLabel";
 import { useState } from "react";
 import { langName, useAppLang } from "../lib/appLang";
 import { matchesLanguage } from "../lib/languageTag";
+import { localTitle } from "./library/readingCaption";
 import { librarySearchKey } from "../lib/librarySearch";
 import { navigate } from "../lib/navigation";
 import CoastPage from "./CoastPage";
@@ -26,6 +27,7 @@ import {
 import "../reading.css";
 import "../coast/shelves.css";
 import "../coast/book-details.css";
+import "../coast/book-shelf.css";
 export {
   inProgress,
   shelfProgress,
@@ -78,7 +80,12 @@ export default function ReadingPage({
   const matching = needle
     ? books.filter((b) =>
         librarySearchKey(
-          `${b.title} ${b.author} ${b.source?.showTitle ?? ""}`,
+          [
+            b.title,
+            b.author,
+            b.source?.showTitle,
+            b.source && localTitle(b),
+          ].join(" "),
         ).includes(needle),
       )
     : books;
@@ -101,7 +108,7 @@ export default function ReadingPage({
   function bookLabel(book: ReadingSummary, title = book.title) {
     return (
       <>
-        <strong>{title}</strong>
+        <strong lang={book.lang}>{title}</strong>
         {!details && (
           <small>
             {inProgress(book) && readingPercent(book) > 0
@@ -115,6 +122,7 @@ export default function ReadingPage({
         {!matchesLanguage(book.lang, lang) && (
           <small>{langName(book.lang)}</small>
         )}
+        {!details && inProgress(book) && <ShelfMeter book={book} />}
         {details && (
           <>
             <small>{shelfProgress(book)}</small>
@@ -151,7 +159,11 @@ export default function ReadingPage({
           {...shelfLink({ bookId: book.id })}
         >
           <span className="library-spine">
-            <BookCover {...book} />
+            {book.source && group ? (
+              <Icon name="book" size={19} />
+            ) : (
+              <BookCover jacket {...book} />
+            )}
           </span>
           <div className="reading-book-info">
             {bookLabel(book, title)}
@@ -170,7 +182,7 @@ export default function ReadingPage({
               navigate({ page: "reading", bookId: book.id, bookOptions: true })
             }
           >
-            <span aria-hidden="true">•••</span>
+            <span aria-hidden="true">⋯</span>
           </button>
         )}
         {filter === "archived" && (
@@ -185,52 +197,14 @@ export default function ReadingPage({
     );
   }
   function showRow(key: string, episodes: ReadingSummary[]) {
-    const title = episodes[0].source!.showTitle;
-    const expanded = expandedShow === key;
-    const last = episodes
-      .filter(inProgress)
-      .sort(
-        (a, b) =>
-          (b.progress.lastReadAtMs ?? 0) - (a.progress.lastReadAtMs ?? 0),
-      )[0];
     return (
-      <section key={key} className="reading-show-group">
-        <button
-          type="button"
-          aria-expanded={expanded}
-          className="reading-show-toggle"
-          onClick={() => setExpandedShow(expanded ? undefined : key)}
-        >
-          <span className="library-spine">
-            <BookCover {...episodes[0]} />
-          </span>
-          <TitleAndDescription
-            title={title}
-            description={
-              <>
-                {episodes.length}{" "}
-                {episodes.length === 1 ? "episode" : "episodes"}
-                {last &&
-                  " · Continue " + last.title + " · " + shelfProgress(last)}
-              </>
-            }
-          />
-          <Icon name="forward" size={17} />
-        </button>
-        {expanded &&
-          [...episodes]
-            .sort((a, b) =>
-              a.title.localeCompare(b.title, undefined, { numeric: true }),
-            )
-            .map((book) =>
-              bookRow(
-                book,
-                book.title.startsWith(title + " ")
-                  ? book.title.slice(title.length + 1)
-                  : book.title,
-              ),
-            )}
-      </section>
+      <ShelfSeries
+        key={key}
+        episodes={episodes}
+        expanded={expandedShow === key}
+        toggle={() => setExpandedShow(expandedShow === key ? undefined : key)}
+        renderBook={bookRow}
+      />
     );
   }
   const shelfSize = shows.size + visible.filter((book) => !book.source).length;
@@ -343,7 +317,7 @@ export default function ReadingPage({
                       {...shelfLink({ bookId: book.id })}
                     >
                       <span className="library-spine">
-                        <BookCover {...book} />
+                        <BookCover jacket {...book} />
                       </span>
                       <div className="reading-book-info">
                         {bookLabel(book)}
@@ -377,10 +351,7 @@ export default function ReadingPage({
             </div>
           )}
           {continuing.length > 0 && shelfSize > continuing.length && (
-            <h2 className="more-books">
-              More books
-              <span>{shelfSize - continuing.length}</span>
-            </h2>
+            <h2 className="more-books">More books</h2>
           )}
           <div className="reading-grid">
             {[...shows]

@@ -57,8 +57,8 @@ describe("watching review", () => {
     const cue = { episodeId: "episode", lineStartMs: 0, lineEndMs: 1700 };
     expect(await reviewAudio(cue as WatchReviewItem)).toEqual({
       url: "fixture",
-      startMs: 100,
-      endMs: 1800,
+      startMs: 0,
+      endMs: 2000,
     });
     expect(episodes).toHaveBeenCalledTimes(1);
     expect(resolveSidecar).toHaveBeenCalledWith({
@@ -73,8 +73,8 @@ describe("watching review", () => {
     const cue = { episodeId: "episode", lineStartMs: 0, lineEndMs: 1700 };
     expect(await reviewAudio(cue as WatchReviewItem)).toEqual({
       url: "fixture",
-      startMs: 100,
-      endMs: 1800,
+      startMs: 0,
+      endMs: 2000,
     });
     expect(episodes).not.toHaveBeenCalled();
     expect(driveFiles).toHaveBeenCalledTimes(1);
@@ -188,8 +188,8 @@ it("replays only the matching Reading passage from local audio", async () => {
     expect(openBook).toHaveBeenCalledWith(id);
     expect(clip).toMatchObject({
       url: expect.stringMatching(/^blob:/),
-      startMs: 1200,
-      endMs: 1650,
+      startMs: 850,
+      endMs: 1850,
     });
     await expect(reviewAudio(cue)).resolves.toBeNull();
     await expect(

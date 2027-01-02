@@ -1,3 +1,4 @@
+import { sentenceStart } from '@savi/shared/sentence-playback';
 // Content-script side of savi capture.
 //
 // Owns the segment-cutting state machine and feeds it the video
@@ -227,7 +228,7 @@ export class SaviCaptureController extends CaptureTransport {
         if (!current) {
             return;
         }
-        return this._host.replay(current.start).catch(() => {
+        return this._host.replay(sentenceStart(current.start)).catch(() => {
             this._host.notify('Could not replay this line; please try again');
         });
     }

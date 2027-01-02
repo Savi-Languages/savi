@@ -36,11 +36,21 @@ export function usePoster(
   title: string,
   enabled = true,
 ): Art | null {
+  return usePosterState(showKey, title, enabled) ?? null;
+}
+
+// undefined means the lookup is still pending. Avoid flashing a fallback
+// illustration before a real poster has had a chance to load.
+export function usePosterState(
+  showKey: string,
+  title: string,
+  enabled = true,
+): Art | null | undefined {
   // A stable show ID can arrive with a different search title after a rename.
   const lookupKey = JSON.stringify([showKey, title]);
   const [result, setResult] = useState(() => ({
     key: lookupKey,
-    art: memo.get(lookupKey) ?? null,
+    art: memo.get(lookupKey),
   }));
 
   useEffect(() => {
@@ -86,9 +96,8 @@ export function usePoster(
     };
   }, [showKey, title, enabled, lookupKey]);
 
-  return enabled && showKey && title && result.key === lookupKey
-    ? result.art
-    : null;
+  if (!enabled || !showKey || !title) return null;
+  return result.key === lookupKey ? result.art : undefined;
 }
 
 /** Test seam — the memo is module-level and would leak between cases. */

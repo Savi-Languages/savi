@@ -8,6 +8,7 @@ import {
 import { describeQueueDrain } from "../lib/offlineQueue";
 import Icon from "./Icon";
 import "../coast/account.css";
+import CoastInlet from "./CoastInlet";
 import LoadingLabel from "./LoadingLabel";
 
 type Pending = Awaited<ReturnType<typeof pendingProgress>>;
@@ -75,8 +76,8 @@ export default function ProgressSyncPanel() {
   return (
     <section className="coast-progress" aria-label="Account progress">
       <div className="coast-progress-card">
-        <div role="status">
-          <Icon name="cloud" />
+        <div role="status" className="inlet-panel service-intro">
+          <CoastInlet subject="cloud" />
           <TitleAndDescription
             title={
               pending

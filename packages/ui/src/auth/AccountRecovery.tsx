@@ -1,10 +1,10 @@
+import EntryFrame, { useEntryBack } from "./EntryFrame";
 import WelcomeIntro from "./WelcomeIntro";
 import { useState } from "react";
 import { Glyph } from "../coast/studio/Glyph";
 import Icon from "../views/Icon";
 import LoadingLabel from "../views/LoadingLabel";
 import FreeStory from "./FreeStory";
-import "./entry.css";
 
 type Recovery = { retry: () => void } & (
   | { startup: string }
@@ -16,6 +16,7 @@ export default function AccountRecovery(props: Recovery) {
   const [welcome, showWelcome] = useState(false);
   const startup = "startup" in props;
   const busy = !startup && props.retrying;
+  useEntryBack(sample ? () => preview(false) : undefined);
   if (sample) {
     return (
       <main className="auth entry">
@@ -46,7 +47,7 @@ export default function AccountRecovery(props: Recovery) {
     );
   }
   return (
-    <main className="auth entry">
+    <EntryFrame>
       <section
         className="auth-card entry-result"
         aria-labelledby="recovery-title"
@@ -122,6 +123,6 @@ export default function AccountRecovery(props: Recovery) {
           </p>
         )}
       </section>
-    </main>
+    </EntryFrame>
   );
 }

@@ -1,4 +1,5 @@
-import { TitleAndDescription } from "./TitleAndDescription";
+import Icon from "./Icon";
+import { episodeNumbers, episodeSubtitle } from "../lib/episodeDisplay";
 
 import { episodeCountLabel } from "../lib/format";
 import type { LibraryEpisode } from "../lib/driveLibrary";
@@ -31,6 +32,56 @@ function readyCount(episode: ShelfEpisode) {
   return `${episode.ready} ${unit} ready`;
 }
 
+export function ReviewShow({
+  name,
+  episode,
+  count,
+  due,
+  onShow,
+  grid,
+}: {
+  name: string;
+  episode?: LibraryEpisode;
+  count?: number;
+  due?: number;
+  onShow?: (name: string) => void;
+  grid?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      className="review-series"
+      aria-label={name}
+      data-show={grid ? name : undefined}
+      onClick={() => onShow?.(name)}
+    >
+      <ShowArtwork
+        coast
+        jacket
+        showKey={episode?.showId?.trim() || name}
+        title={name}
+        captureId={episode?.captureId}
+      />
+      <span className="review-series-title">
+        <strong>{name}</strong>
+        <small>
+          {count ? episodeCountLabel(count) : null}
+          {grid && due !== undefined && (
+            <span>
+              {count ? " · " : ""}
+              {due.toLocaleString()} due
+            </span>
+          )}
+        </small>
+      </span>
+      {!grid && due !== undefined && (
+        <span className="series-total">{due.toLocaleString()} due</span>
+      )}
+      {!grid && <Icon name="forward" size={16} />}
+    </button>
+  );
+}
+
 export function ShelfShowRows({
   shows,
   counts,
@@ -45,7 +96,7 @@ export function ShelfShowRows({
   onShow(name: string): void;
 }) {
   return (
-    <ul aria-label="Shows">
+    <ul className="review-shows-grid" aria-label="Shows">
       {shows.map((name) => {
         const total = counts(name);
         const count = Math.max(
@@ -54,31 +105,14 @@ export function ShelfShowRows({
         );
         return (
           <li key={name}>
-            <button
-              type="button"
-              aria-label={name}
-              data-show={name}
-              onClick={() => onShow(name)}
-            >
-              <span data-coast-art="" aria-hidden="true" className="due-art">
-                <ShowArtwork
-                  coast
-                  showKey={covers.get(name)?.showId || name}
-                  title={name}
-                  captureId={covers.get(name)?.captureId}
-                />
-              </span>
-              <TitleAndDescription
-                title={name}
-                description={count > 0 ? episodeCountLabel(count) : undefined}
-              />
-              {total && (
-                <span className="due-count" aria-hidden="true">
-                  {total.due} due
-                </span>
-              )}
-              <span aria-hidden="true">›</span>
-            </button>
+            <ReviewShow
+              grid
+              name={name}
+              episode={covers.get(name)}
+              count={count}
+              due={total?.due}
+              onShow={onShow}
+            />
           </li>
         );
       })}
@@ -100,39 +134,55 @@ export function ShelfEpisodeRows({
   onEpisode(episode: ShelfEpisode, button: HTMLButtonElement): void;
 }) {
   return (
-    <ul aria-label={show}>
-      {rows.map((e, i) => (
-        <li key={e.key}>
-          <button
-            type="button"
-            aria-label={
-              `Review ${show}, ${rowTitle(e)}, ${readyCount(e)}` +
-              (e.ready ? "" : ", " + episodeStatus(e))
-            }
-            disabled={(!e.ready && !sources.has(e.key)) || !!opening}
-            onClick={(ev) => onEpisode(e, ev.currentTarget)}
-          >
-            <small aria-hidden="true" className="due-number">
-              {i + 1}
-            </small>
-            <TitleAndDescription
-              title={rowTitle(e)}
-              description={
-                !e.saved && !e.ready ? "Generate cards" : episodeStatus(e)
+    <ul aria-label={show} className="review-episode-list">
+      {rows.map((e) => {
+        const title = rowTitle(e);
+        const { number, season, firstSeason } = episodeNumbers(title);
+        const named =
+          number && episodeSubtitle(title, sources.get(e.key)?.title ?? "");
+        const status =
+          !e.saved && !e.ready && sources.has(e.key)
+            ? "Generate cards"
+            : episodeStatus(e);
+        return (
+          <li key={e.key}>
+            <button
+              type="button"
+              aria-label={
+                `Review ${show}, ${title}, ${readyCount(e)}` +
+                (e.ready ? "" : ", " + status)
               }
-            />
-            {opening === e.show + "|" + e.key ? (
-              <LoadingLabel>Opening…</LoadingLabel>
-            ) : (
-              e.ready > 0 && (
-                <span className="due-action" aria-hidden="true">
-                  Review
-                </span>
-              )
-            )}
-          </button>
-        </li>
-      ))}
+              disabled={(!e.ready && !sources.has(e.key)) || !!opening}
+              onClick={(ev) => onEpisode(e, ev.currentTarget)}
+            >
+              <span className="review-row-icon" data-ready={!!e.ready}>
+                <Icon
+                  name={
+                    e.ready ? "cards" : sources.has(e.key) ? "plus" : "clock"
+                  }
+                  size={20}
+                />
+              </span>
+              <span className="review-series-title">
+                <strong>
+                  {named || number || title}
+                  {number && <span className="sr-only"> {title}</span>}
+                </strong>
+                <small>
+                  {[!firstSeason && season, named && number, status]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </small>
+              </span>
+              {opening === e.show + "|" + e.key ? (
+                <LoadingLabel>Opening…</LoadingLabel>
+              ) : e.ready || sources.has(e.key) ? (
+                <Icon name="forward" size={18} />
+              ) : null}
+            </button>
+          </li>
+        );
+      })}
     </ul>
   );
 }

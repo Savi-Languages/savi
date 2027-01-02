@@ -20,7 +20,10 @@ export function Answer({
   data: Pick<ScreenData, "card">;
 }) {
   return (
-    <section className={front ? "sessionStage" : "sessionStage answered"}>
+    <section
+      data-study={grades ? "" : undefined}
+      className={front ? "sessionStage" : "sessionStage answered"}
+    >
       <div className="sessionHead">
         <div>
           <button
@@ -71,7 +74,13 @@ export function Answer({
           <div className="questionBody moveTarget">
             <div className="questionFace">
               <div className="answerTerm">
-                <h1 lang={lang} className="">
+                <h1
+                  lang={lang}
+                  data-phrase={
+                    (grades && data.card.term.length > 6) || undefined
+                  }
+                  className=""
+                >
                   {data.card.term}
                 </h1>
                 <button

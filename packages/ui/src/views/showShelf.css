@@ -1,3 +1,5 @@
+@import "../coast/studio/screen/gallery.css";
+@import "../coast/studio/screen/jacket.css";
 .show-shelf {
   display: grid;
   gap: 12px;

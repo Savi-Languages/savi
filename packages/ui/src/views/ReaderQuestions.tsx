@@ -254,10 +254,13 @@ export function QuestionPanel({
           onClick={() => setOpen(true)}
         >
           {(sentenceOnly || primary) && <Icon name="speech" size={20} />}
-          {sentenceOnly ? "Ask about this line" : "Ask a follow-up"}
+          <span>
+            {sentenceOnly ? "Ask about this line" : "Ask a follow-up"}
+          </span>
         </button>
         {open && (
           <ReadingDialog
+            surface="discussion"
             title={title}
             onClose={() => setOpen(false)}
             footer={form}

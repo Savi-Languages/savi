@@ -1,17 +1,8 @@
+import { launchAppearance } from "./launchAppearance";
 export type AppearanceMode = "light" | "dark" | "system";
 const key = "soak.appearance";
 
-function initialMode(): AppearanceMode {
-  try {
-    const saved = localStorage.getItem(key);
-    if (saved === "light" || saved === "system") return saved;
-  } catch {
-    // Storage may be blocked in a webview.
-  }
-  return "dark";
-}
-
-let mode = initialMode();
+let mode: AppearanceMode = launchAppearance();
 const system =
   typeof window !== "undefined"
     ? window.matchMedia?.("(prefers-color-scheme: dark)")
@@ -47,15 +38,5 @@ export function changeMotion(reduce: boolean) {
     localStorage.setItem(motionKey, String(reduce));
   } catch {
     // The current document still honors the selection.
-  }
-}
-if (typeof document !== "undefined") {
-  try {
-    document.documentElement.toggleAttribute(
-      "data-reduce-motion",
-      localStorage.getItem(motionKey) === "true",
-    );
-  } catch {
-    // The operating system preference still applies.
   }
 }

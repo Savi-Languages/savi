@@ -1,5 +1,5 @@
 import Icon from "../views/Icon";
-import { Glyph } from "../coast/studio/Glyph";
+import EntryFrame from "./EntryFrame";
 import { useState } from "react";
 import { acceptCaptureConsent } from "../lib/captureConsent";
 import { api } from "../lib/instances";
@@ -61,14 +61,10 @@ export default function ConsentScreen({ onDecline }: Props) {
   }
 
   return (
-    <main className="auth entry">
+    <EntryFrame>
       <div className="consent-entry">
-        <strong>
-          <Glyph name="Logo" />
-          soak
-        </strong>
         <h1>Before you listen</h1>
-        <p>Choose what happens to audio on this computer.</p>
+        <p>How Soak uses audio and saves your progress.</p>
         <dl className="consent-facts">
           <div>
             <dt>
@@ -76,9 +72,9 @@ export default function ConsentScreen({ onDecline }: Props) {
               Background audio
             </dt>
             <dd>
-              While Soak runs, it listens to audio from all apps. It transcribes
-              speech on your computer and discards the audio from memory after a
-              few seconds. Background audio is never saved or uploaded.
+              On your computer, Soak listens to all apps while it runs. It
+              transcribes speech locally and discards the audio within seconds.
+              It never saves or uploads background audio.
             </dd>
           </div>
           <div>
@@ -87,8 +83,8 @@ export default function ConsentScreen({ onDecline }: Props) {
               Learning history
             </dt>
             <dd>
-              Soak syncs the words you encountered and when you heard them.
-              Sentence snippets sync only if you turn them on in Settings.
+              Soak syncs words and when you heard them. You can opt in to
+              syncing sentence snippets in Settings.
             </dd>
           </div>
           <div>
@@ -107,8 +103,8 @@ export default function ConsentScreen({ onDecline }: Props) {
               Stay in control
             </dt>
             <dd>
-              You can stop background listening in Settings at any time. You can
-              also delete your account and its data.
+              Stop background listening anytime in Settings. You can also delete
+              your account and its data.
             </dd>
           </div>
         </dl>
@@ -122,7 +118,7 @@ export default function ConsentScreen({ onDecline }: Props) {
           </div>
         )}
 
-        <div className="flex flex-col gap-3">
+        <div className="entry-actions">
           <button
             type="button"
             onClick={() => void accept()}
@@ -145,6 +141,6 @@ export default function ConsentScreen({ onDecline }: Props) {
           </button>
         </div>
       </div>
-    </main>
+    </EntryFrame>
   );
 }

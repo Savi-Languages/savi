@@ -52,3 +52,18 @@ it.each(["Yes, connect", "Not my account"])(
     expect(calls.getDriveStatus).toHaveBeenCalledTimes(1);
   },
 );
+
+it("uses the connected account for the Drive switch", async () => {
+  calls.getDriveStatus.mockResolvedValue({ connected: true });
+  const openExternal = vi.fn();
+  render(<DriveSyncSection openExternal={openExternal} />);
+  const toggle = await screen.findByRole("switch", {
+    name: "Sync audio to Google Drive",
+  });
+  expect(calls.update).not.toHaveBeenCalled();
+  await act(async () => {
+    fireEvent.click(toggle);
+  });
+  expect(calls.update).toHaveBeenCalledWith(calls, { enabled: true });
+  expect(openExternal).not.toHaveBeenCalled();
+});

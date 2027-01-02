@@ -1,12 +1,14 @@
+import { EpisodeReviewSheet } from "./review/EpisodeReviewSheet";
+import { useReviewShowOrder } from "./review/useReviewShowOrder";
+import { episodeSearch } from "./review/episodeCaption";
 import { reviewShelfResults } from "./reviewShelfResults";
-import { ShelfShowRows, ShelfEpisodeRows, rowTitle } from "./ReviewShelfRows";
+import { ShelfShowRows, ShelfEpisodeRows } from "./ReviewShelfRows";
 
+import { ShowHeading } from "./ShowHeading";
 import SearchField from "./SearchField";
 
 import { useShowLibrary } from "../lib/showLibrary";
 import type { LibraryEpisode } from "../lib/driveLibrary";
-import ReadingDialog from "./ReadingDialog";
-import EpisodeSuggestions from "./EpisodeSuggestions";
 
 import LoadMore from "./LoadMore";
 import { usePageSnapshot } from "../lib/usePageSnapshot";
@@ -23,12 +25,13 @@ import Icon from "./Icon";
 const refreshIntervalMs = 60_000;
 
 interface Props {
+  back?: () => void;
   size?: number;
   onAdded?(): void;
   lang: string;
   active: boolean;
   show?: string;
-  selectShow(name: string): void;
+  selectShow(name?: string): void;
   revision: number;
   fetchPage(
     query: ShelfQuery,
@@ -41,6 +44,7 @@ interface Props {
 }
 
 export default function ReviewEpisodeShelf({
+  back,
   size = 10,
   onAdded,
   lang,
@@ -60,13 +64,17 @@ export default function ReviewEpisodeShelf({
     episode: LibraryEpisode;
     button: HTMLButtonElement;
   }>();
-  const [visible, showMore] = useState(20);
+  const [showLimit, moreShows] = useState(20);
+  const [episodeLimit, moreEpisodes] = useState(20);
+  const [visible, showMore] = show
+    ? ([episodeLimit, moreEpisodes] as const)
+    : ([showLimit, moreShows] as const);
   const [pastShows, saveShows] = useState<ShelfPage[]>([]);
   const [pastEpisodes, saveEpisodes] = useState<ShelfPage[]>([]);
   const prior = show ? pastEpisodes : pastShows;
   const accumulate = show ? saveEpisodes : saveShows;
   useEffect(() => {
-    showMore(20);
+    moreEpisodes(20);
     saveEpisodes([]);
     select(undefined);
   }, [show, lang]);
@@ -99,7 +107,7 @@ export default function ReviewEpisodeShelf({
     () => ({
       lang,
       all,
-      q: query,
+      q: show ? (episodeSearch(query)?.needle ?? query) : query,
       show,
       shows: show ? undefined : true,
       after,
@@ -116,7 +124,8 @@ export default function ReviewEpisodeShelf({
   function firstPages() {
     saveEpisodes([]);
     saveShows([]);
-    showMore(20);
+    moreShows(20);
+    moreEpisodes(20);
     setShowsCursors([]);
     setEpisodeCursors([]);
   }
@@ -206,7 +215,7 @@ export default function ReviewEpisodeShelf({
       }
     }
     const target =
-      root.querySelector<HTMLElement>("h2") ??
+      root.querySelector<HTMLElement>("h1, h2") ??
       root.querySelector<HTMLInputElement>("input[type=search]");
     target?.focus({ preventScroll: true });
     target?.scrollIntoView({ block: "nearest" });
@@ -295,6 +304,11 @@ export default function ReviewEpisodeShelf({
     episodes: library.episodes,
     query,
   });
+  const ordered = useReviewShowOrder(
+    shows,
+    JSON.stringify([lang, query, all]),
+    !!show,
+  );
   useLayoutEffect(() => {
     if (show || !active || !page || !showReturn.current) return;
     const saved = showReturn.current;
@@ -317,7 +331,27 @@ export default function ReviewEpisodeShelf({
       aria-busy={status === "loading"}
       className="review-episode-shelf"
     >
-      <>
+      {show ? (
+        <ShowHeading
+          title={show}
+          lang={lang}
+          showKey={covers.get(show)?.showId?.trim() || show}
+          captureId={covers.get(show)?.captureId}
+          count={query || page?.next || !page ? undefined : totalRows}
+          returnTo="All shows"
+          back={() => selectShow(undefined)}
+        />
+      ) : (
+        <header className="review-shelf-heading">
+          {back && (
+            <button type="button" aria-label="Back to Review" onClick={back}>
+              <Icon name="back" size={20} /> Review
+            </button>
+          )}
+          <h1 tabIndex={-1}>Review by show</h1>
+        </header>
+      )}
+      <div className="review-search">
         <div className="review-shelf-tools">
           <button
             aria-label={updating ? "Syncing episodes" : "Sync now"}
@@ -356,7 +390,7 @@ export default function ReviewEpisodeShelf({
             onChange: (e) => setSearch(e.target.value),
           }}
         />
-      </>
+      </div>
       <h2 className="sr-only" tabIndex={-1}>
         {show ? "Episodes" : "Shows"}
       </h2>
@@ -403,7 +437,7 @@ export default function ReviewEpisodeShelf({
                 : "Loading shows…"}
           </LoadingLabel>
         </p>
-      ) : !totalRows ? (
+      ) : !totalRows && page?.next ? null : !totalRows ? (
         <p className="text-muted">
           {query
             ? "No matching episodes."
@@ -413,7 +447,7 @@ export default function ReviewEpisodeShelf({
         </p>
       ) : !show ? (
         <ShelfShowRows
-          shows={shows.slice(0, visible)}
+          shows={ordered.slice(0, visible)}
           counts={counts}
           countsByShow={countsByShow}
           covers={covers}
@@ -456,34 +490,15 @@ export default function ReviewEpisodeShelf({
         />
       ) : null}
       {active && selected && (
-        <ReadingDialog
-          sheet
-          title={rowTitle(selected.row)}
-          onClose={() => select(undefined)}
-        >
-          <div className="coast-tools coast-card-source">
-            <p>{selected.row.show}</p>
-            {(merged.get(selected.row.key)?.ready ?? 0) > 0 ? (
-              <button
-                className="coast-sheet-done"
-                onClick={() => {
-                  select(undefined);
-                  void open(selected.row, selected.button);
-                }}
-              >
-                Review cards · {merged.get(selected.row.key)?.ready}
-              </button>
-            ) : (
-              <p>No cards due.</p>
-            )}
-            <EpisodeSuggestions
-              key={selected.episode.id}
-              episode={selected.episode}
-              initialCount={size}
-              onSaved={() => onAdded?.()}
-            />
-          </div>
-        </ReadingDialog>
+        <EpisodeReviewSheet
+          row={selected.row}
+          episode={selected.episode}
+          ready={merged.get(selected.row.key)?.ready ?? 0}
+          size={size}
+          onAdded={onAdded}
+          close={() => select(undefined)}
+          review={() => void open(selected.row, selected.button)}
+        />
       )}
     </section>
   );

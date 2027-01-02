@@ -1,3 +1,4 @@
+import { LoadingMark } from "./LoadingLabel";
 import { useState } from "react";
 import { drainSoon, queue } from "../lib/instances";
 import Icon from "./Icon";
@@ -57,11 +58,7 @@ export default function LineFlagButton({
             .finally(() => setSaving(false));
         }}
       >
-        {saving ? (
-          <span aria-hidden="true" className="savi-loading-mark" />
-        ) : (
-          <Icon name="flag" size={16} />
-        )}
+        {saving ? <LoadingMark /> : <Icon name="flag" size={16} />}
       </button>
       {error && <span role="alert">{error}</span>}
     </>

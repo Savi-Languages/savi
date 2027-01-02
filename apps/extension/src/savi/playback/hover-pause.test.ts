@@ -1,6 +1,6 @@
 import { SaviHoverPause } from './hover-pause';
 
-describe('hover holds the current subtitle at its end', () => {
+describe('hover holds the current subtitle after its playback tail', () => {
     let video: HTMLVideoElement;
     let paused: boolean;
     let enabled: boolean;
@@ -62,9 +62,11 @@ describe('hover holds the current subtitle at its end', () => {
     test('Japanese hover plays to the end, holds without further mouse movement, and resumes on leave', () => {
         move(line.querySelector('ruby')!);
         expect(pause).not.toHaveBeenCalled();
-        advance(3.8);
+        advance(4);
         expect(pause).not.toHaveBeenCalled();
-        advance(3.99);
+        advance(4.199);
+        expect(pause).not.toHaveBeenCalled();
+        advance(4.2);
         expect(pause).toHaveBeenCalledTimes(1);
         jest.advanceTimersByTime(1000);
         expect(play).not.toHaveBeenCalled();
@@ -74,14 +76,14 @@ describe('hover holds the current subtitle at its end', () => {
     test('leaving before the end cancels the pending pause', () => {
         move(line);
         move(document.body);
-        advance(4.1);
+        advance(4.4);
         expect(pause).not.toHaveBeenCalled();
     });
     test('the definition popup keeps the original cue armed and held', () => {
         move(line);
         onPopup = true;
         move(document.body);
-        advance(4.02);
+        advance(4.2);
         expect(pause).toHaveBeenCalledTimes(1);
         move(document.body);
         expect(play).not.toHaveBeenCalled();
@@ -92,7 +94,7 @@ describe('hover holds the current subtitle at its end', () => {
     test('fast playback crossing the boundary still pauses', () => {
         video.playbackRate = 2;
         move(line);
-        advance(4.08);
+        advance(4.28);
         expect(pause).toHaveBeenCalledTimes(1);
     });
     test('does not resume an existing manual pause', () => {
@@ -105,14 +107,14 @@ describe('hover holds the current subtitle at its end', () => {
     });
     test('seeking cancels the old cue and pause ownership', () => {
         move(line);
-        advance(3.99);
+        advance(4.2);
         video.dispatchEvent(new Event('seeking'));
         move(document.body);
         expect(play).not.toHaveBeenCalled();
     });
     test('manual play after a held pause overrides the hover', () => {
         move(line);
-        advance(3.99);
+        advance(4.2);
         paused = false;
         video.dispatchEvent(new Event('play'));
         advance(4.2);
@@ -121,7 +123,7 @@ describe('hover holds the current subtitle at its end', () => {
     test('disabled hover and notification text never arm a pause', () => {
         enabled = false;
         move(line);
-        advance(3.99);
+        advance(4.2);
         expect(pause).not.toHaveBeenCalled();
         enabled = true;
         video.currentTime = 2;
@@ -133,7 +135,7 @@ describe('hover holds the current subtitle at its end', () => {
     test('leaving during the Netflix pause acknowledgement resumes when it arrives', () => {
         pause.mockImplementation(() => {});
         move(line);
-        advance(3.99);
+        advance(4.2);
         move(document.body);
         expect(play).not.toHaveBeenCalled();
         paused = true;
@@ -144,7 +146,7 @@ describe('hover holds the current subtitle at its end', () => {
         move(line);
         jest.advanceTimersByTime(5000);
         expect(pause).not.toHaveBeenCalled();
-        advance(3.99);
+        advance(4.2);
         expect(pause).toHaveBeenCalledTimes(1);
     });
     test('overlapping tracks use the hovered track end', () => {
@@ -152,23 +154,23 @@ describe('hover holds the current subtitle at its end', () => {
         move(line);
         advance(2.6);
         expect(pause).not.toHaveBeenCalled();
-        advance(3.99);
+        advance(4.2);
         expect(pause).toHaveBeenCalledTimes(1);
     });
     test('replacing or retiming subtitles cancels the old deadline', () => {
         move(line);
         cues = [{ ...cue, end: 6000 }];
-        advance(3.99);
+        advance(4.2);
         expect(pause).not.toHaveBeenCalled();
         move(line);
-        advance(5.99);
+        advance(6.2);
         expect(pause).toHaveBeenCalledTimes(1);
     });
     test('a manual pause before the deadline is never auto-resumed', () => {
         move(line);
         paused = true;
         video.dispatchEvent(new Event('pause'));
-        advance(3.99);
+        advance(4.2);
         move(document.body);
         expect(pause).not.toHaveBeenCalled();
         expect(play).not.toHaveBeenCalled();
@@ -176,16 +178,32 @@ describe('hover holds the current subtitle at its end', () => {
     test('teardown removes a pending deadline', () => {
         move(line);
         controller.stop();
-        advance(4);
+        advance(4.2);
         expect(pause).not.toHaveBeenCalled();
     });
     test('pause-only preference never resumes on leave', () => {
         resumeOnLeave = false;
         move(line);
-        advance(3.99);
+        advance(4.2);
         move(document.body);
         expect(pause).toHaveBeenCalledTimes(1);
         expect(play).not.toHaveBeenCalled();
+    });
+    test('can arm from a visible cue in its tail', () => {
+        advance(4.1);
+        expect(controller.handlesHover(line)).toBe(true);
+        move(line);
+        expect(pause).not.toHaveBeenCalled();
+        advance(4.2);
+        expect(pause).toHaveBeenCalledTimes(1);
+    });
+    test('clamps the tail to the media duration', () => {
+        Object.defineProperty(video, 'duration', { value: 4.1 });
+        move(line);
+        advance(4.099);
+        expect(pause).not.toHaveBeenCalled();
+        advance(4.1);
+        expect(pause).toHaveBeenCalledTimes(1);
     });
     test('only claims hover events it can actually match', () => {
         expect(controller.handlesHover(line)).toBe(true);
@@ -197,7 +215,7 @@ describe('hover holds the current subtitle at its end', () => {
     });
     test('leaving the window does not resume behind an open study panel', () => {
         move(line);
-        advance(3.99);
+        advance(4.2);
         panelOpen = true;
         document.dispatchEvent(new MouseEvent('mouseout', { relatedTarget: null }));
         jest.advanceTimersByTime(100);
@@ -210,7 +228,7 @@ describe('hover holds the current subtitle at its end', () => {
         const create = jest.spyOn(document, 'createElement');
         cues = [{ ...cue, text: '<img src="https://untrusted.invalid/" onerror="alert(1)">私は君を利用している' }];
         move(line);
-        advance(3.99);
+        advance(4.2);
         expect(create).toHaveBeenCalledWith('template');
         const template = create.mock.results.find((r) => r.value instanceof HTMLTemplateElement)?.value;
         expect(template.content.ownerDocument).not.toBe(document);
@@ -221,11 +239,11 @@ describe('hover holds the current subtitle at its end', () => {
     });
     test('returning to the held line cancels the panel release poll', () => {
         move(line);
-        advance(3.99);
+        advance(4.2);
         panelOpen = true;
         document.dispatchEvent(new MouseEvent('mouseout', { relatedTarget: null }));
         jest.advanceTimersByTime(100);
-        video.currentTime = 4.02; // a late platform pause acknowledgement
+        video.currentTime = 4.22; // a late platform pause acknowledgement
         move(line);
         panelOpen = false;
         jest.advanceTimersByTime(100);
@@ -236,7 +254,7 @@ describe('hover holds the current subtitle at its end', () => {
     test('a dropped platform pause cannot own a later manual pause forever', () => {
         pause.mockImplementation(() => {});
         move(line);
-        advance(3.99);
+        advance(4.2);
         move(document.body);
         jest.advanceTimersByTime(2100);
         paused = true;

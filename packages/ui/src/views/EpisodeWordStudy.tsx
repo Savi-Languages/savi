@@ -28,13 +28,13 @@ export default function EpisodeWordStudy({
   episode: LibraryEpisode;
   sidecar: Sidecar;
   line: SidecarLine;
-  initialToken: ReadingToken;
+  initialToken?: ReadingToken;
   tokens: ReadingToken[];
   studyGroup?: EpisodeStudyGroup;
   scope: string;
   loadTrack: () => Promise<SubtitleCue[]>;
   preferences: ReadingPreferences;
-  playClip: (start: number, end: number) => Promise<void>;
+  playClip: (start: number, end: number, kind?: "word") => Promise<void>;
   onClose: () => void;
   onSaved: (message: string) => void;
   onPreferences?: (patch: Partial<ReadingPreferences>) => void;
@@ -61,7 +61,7 @@ export default function EpisodeWordStudy({
       alive = false;
     };
   }, [loadTrack]);
-  const tokenOffset = token.textOffset ?? 0;
+  const tokenOffset = token?.textOffset ?? 0;
   const sourceLine =
     studyGroup?.cues.reduce(
       (active, cue) => (cue.offset <= tokenOffset ? cue.line : active),

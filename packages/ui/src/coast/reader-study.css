@@ -1,0 +1,220 @@
+.reading-reader .coast-listen-copy .listen-study {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  color: var(--coast-focus);
+  font:
+    600 14px/1.35 DM,
+    sans-serif;
+  padding: 0 12px;
+  margin-block: 4px -8px;
+  min-height: 44px;
+  background: none;
+  border: none;
+  border-radius: 24px;
+}
+
+dialog.coast-dialog.reading-dialog[data-reader][open] {
+  & > div > header .study-save button {
+    font-size: 14px;
+    padding: 8px 14px;
+    min-height: 44px;
+    border-radius: 28px;
+    color: var(--coast-focus);
+    background: var(--coast-wash);
+    line-height: 1.25;
+  }
+
+  & .study-entry {
+    gap: 6px 12px;
+    align-items: center;
+  }
+
+  & .study-entry strong {
+    line-height: 1.35;
+    font-size: clamp(32px, 10vw, 42px);
+  }
+
+  & .study-entry > span {
+    font-size: 17px;
+  }
+
+  & .reader-meanings h3 {
+    margin: 0;
+    padding: 4px 10px;
+    border-radius: 18px;
+    font-weight: 550;
+  }
+
+  & .reader-meanings li {
+    padding: 0;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+  }
+
+  & .reader-meanings li + li {
+    margin-top: 4px;
+    color: var(--coast-muted);
+    font-size: 16px;
+    font-weight: 450;
+  }
+
+  & .coast-sentence,
+  & .study-context {
+    padding: 16px;
+    background: var(--coast-soft);
+    border-radius: 20px;
+    color: var(--coast-ink);
+    overflow-wrap: anywhere;
+  }
+
+  & .reading-dictionary button.coast-sheet-row:has(> svg) {
+    gap: 12px;
+    min-height: 58px;
+    text-align: start;
+  }
+
+  & .reading-dictionary button.coast-sheet-row > svg {
+    width: 30px;
+    height: 30px;
+    padding: 4px;
+    color: var(--coast-focus);
+    background: transparent;
+  }
+
+  & .coast-sentence > small {
+    color: var(--coast-muted);
+    font-size: 13px;
+    font-weight: 600;
+    text-transform: none;
+    letter-spacing: 0;
+    margin-bottom: 6px;
+  }
+
+  & .coast-sentence .reading-quote-card {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: 0;
+    margin: 0;
+    border: 0;
+    background: transparent;
+  }
+
+  & .coast-sentence .reading-quote {
+    flex: 1 0 100%;
+    line-height: 1.85;
+    font-size: clamp(20px, 5.5vw, 24px);
+    margin-block: 4px 0;
+  }
+
+  & .coast-sentence :is(.reading-quote-play, .coast-translate) {
+    flex: 1;
+    gap: 7px;
+    padding: 6px;
+    min-height: 46px;
+    border-radius: 26px;
+    background: var(--coast-canvas);
+    color: var(--coast-focus);
+    font-size: 14px;
+    font-weight: 600;
+    margin: 0;
+  }
+
+  & .coast-sentence .reading-quote-play {
+    background: var(--coast-accent);
+    color: var(--coast-on-accent);
+  }
+
+  & .coast-sentence .reader-translation {
+    margin: 14px 0 0;
+    padding: 12px 0 0;
+    border: 0;
+    border-top: 1px solid var(--coast-line);
+    color: var(--coast-muted);
+    background: transparent;
+    font:
+      450 16px/1.6 DM,
+      sans-serif;
+  }
+
+  & .coast-selection .reading-character-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(40px, 1fr));
+    gap: 6px;
+  }
+
+  & .coast-selection .reading-character-grid button {
+    width: 100%;
+    min-height: 48px;
+    border-radius: 13px;
+  }
+
+  & .study-prompts button {
+    min-height: 46px;
+    border-radius: 24px;
+    padding: 8px 14px;
+    background: var(--coast-wash);
+    color: var(--coast-focus);
+  }
+
+  & .reader-thread .reader-message {
+    max-width: 92%;
+    padding: 12px 16px;
+    border-radius: 20px 20px 20px 5px;
+    background: var(--coast-soft);
+    color: var(--coast-ink);
+    overflow-wrap: anywhere;
+  }
+
+  & .reader-thread .reader-message-user {
+    margin-inline-start: auto;
+    background: var(--coast-accent);
+    color: var(--coast-on-accent);
+    border-radius: 20px 20px 5px 20px;
+  }
+
+  & .reader-thread .reader-message p {
+    margin: 0;
+    line-height: 1.6;
+  }
+
+  & .follow-composer textarea {
+    background: var(--coast-soft);
+    border: 0;
+    font-size: 16px;
+    padding: 12px 16px;
+    border-radius: 18px;
+    line-height: 1.5;
+  }
+}
+
+dialog.coast-dialog[data-reader="sentence"][open]
+  .reading-dialog-footer
+  button.coast-sheet-done[aria-pressed="true"] {
+  color: var(--coast-focus);
+  background: var(--coast-wash);
+}
+
+@media (max-width: 370px) {
+  dialog.coast-dialog.reading-dialog[data-reader][open] {
+    & > div > header {
+      padding-inline: 16px;
+    }
+
+    & > div > header h2 {
+      font-size: 18px;
+    }
+
+    & .coast-sentence {
+      padding: 12px;
+    }
+
+    & .coast-sentence :is(.reading-quote-play, .coast-translate) {
+      font-size: 13px;
+      gap: 4px;
+    }
+  }
+}

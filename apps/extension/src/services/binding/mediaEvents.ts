@@ -27,7 +27,7 @@ export function subscribeMedia(binding: VideoBinding) {
         browser.runtime.sendMessage(command);
         binding.pausedDueToHover = false;
 
-        if (binding._playModes.has(PlayMode.repeat) && binding._pendingAutoRepeatTargetTimestamp > 0) {
+        if (binding._playModes.has(PlayMode.repeat) && binding._pendingAutoRepeatTargetTimestamp !== undefined) {
             binding.seek(binding._pendingAutoRepeatTargetTimestamp);
             binding._resetPendingAutoRepeatTargetTimestamp();
         }
@@ -74,7 +74,7 @@ export function subscribeMedia(binding: VideoBinding) {
         browser.runtime.sendMessage(currentTimeCommand);
         browser.runtime.sendMessage(readyStateCommand);
 
-        binding.subtitleController.autoPauseContext.clear();
+        binding.subtitleController.autoPauseContext.seekTo(binding.video.currentTime * 1000);
     };
 
     binding.playbackRateListener = (event) => {

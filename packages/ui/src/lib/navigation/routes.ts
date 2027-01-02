@@ -160,7 +160,11 @@ export function episodeNeighbors(
  * is still mounted underneath it and playing).
  */
 export function backTarget(route: Route): Route | null {
-  if (route.page === "settings" && route.privacy) return { page: "settings" };
+  if (route.page === "settings") {
+    if (route.privacy || route.drive || route.background)
+      return { page: "settings" };
+    return route.more ? null : { page: "settings", more: true };
+  }
   if (route.page === "review") return route.section ? { page: "review" } : null;
   // The word list is a drill-down of the Words charts, so it owes a way back
   // to them — the only non-Re-listen route that does.
@@ -168,6 +172,7 @@ export function backTarget(route: Route): Route | null {
     return route.browse ? { page: "stats", tab: "words" } : null;
   }
   if (route.page === "reading") {
+    if (route.downloads) return { page: "relisten" };
     if (route.bookId) {
       if (route.showKey)
         return { page: "reading", shows: true, showKey: route.showKey };

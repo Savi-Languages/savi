@@ -232,6 +232,7 @@ export function useRelistenCatalog() {
   return {
     key,
     shows,
+    episodes: page?.rows ?? [],
     unwired: !daemonApi.hasBaseUrl,
     loading: !page && !error,
     busy: !!shelf?.loading,

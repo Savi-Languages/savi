@@ -1,3 +1,4 @@
+import Icon from "./Icon";
 import MetricCard from "./MetricCard";
 import { languageLabel } from "./languageLabel";
 import StreakCalendar from "./StreakCalendar";
@@ -174,7 +175,7 @@ export default function EngagementStats({
           minutes(k.watchMs),
           minutes(k.flashcardMs),
         ],
-        height: Math.round((totalMs / peak) * 100),
+        height: totalMs ? Math.max(1, Math.round((totalMs / peak) * 100)) : 0,
       };
     }
     const plot = days.map(point);
@@ -244,7 +245,7 @@ export default function EngagementStats({
     const week = streakDays.slice(-7).map((d) => ({
       ...point(d),
       label: new Date(d.day + "T12:00:00").toLocaleDateString(undefined, {
-        weekday: "short",
+        weekday: "narrow",
       }),
     }));
     return (
@@ -265,6 +266,7 @@ export default function EngagementStats({
           }}
         >
           <TimeStats
+            live
             data={{
               language: languageLabel(lang),
               days: plot,
@@ -300,15 +302,22 @@ export default function EngagementStats({
   );
 
   return (
-    <div className="flex flex-col gap-5">
+    <div
+      className={
+        coast ? "coast-activity stats-breakdown" : "flex flex-col gap-5"
+      }
+    >
       {coast && (
-        <button
-          aria-label="Back to Activity details"
-          className="coast-picker"
-          onClick={() => setAdvanced(false)}
-        >
-          <span aria-hidden="true">‹</span> Activity details
-        </button>
+        <header>
+          <button
+            aria-label="Back to Activity details"
+            className="coast-picker"
+            onClick={() => setAdvanced(false)}
+          >
+            <Icon name="back" size={18} /> Activity details
+          </button>
+          <h1>Activity breakdown</h1>
+        </header>
       )}
       {rangePicker}
 

@@ -271,20 +271,10 @@ dialog.reading-dialog.coast-dialog[open] .coast-removal button.confirm {
   color: var(--coast-on-accent);
 }
 
-.coast-add h3 {
-  font-size: 18px;
-  margin: 12px 0 14px;
-}
-.coast-add button + h3 {
-  margin-top: 28px;
-}
-dialog.reading-dialog.coast-dialog[open] .coast-add button.coast-sheet-row {
-  min-height: 67px;
-}
 dialog.coast-dialog textarea.coast-paste {
   display: block;
   width: 100%;
-  min-height: 32dvh;
+  min-height: clamp(180px, 28dvh, 360px);
   resize: vertical;
   font: inherit;
   line-height: 1.65;
@@ -295,9 +285,6 @@ dialog.coast-dialog textarea.coast-paste {
   border: 1px solid var(--coast-line);
 }
 
-.coast-add h3 {
-  font-weight: 680;
-}
 dialog.coast-dialog .reading-dialog-body .coast-removal-warning {
   margin: 24px 0 0;
   color: var(--coast-danger);

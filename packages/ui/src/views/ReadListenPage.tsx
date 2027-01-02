@@ -79,11 +79,18 @@ function Title({ title, lang, subtitle }: TitleProps) {
 }
 
 export function ReaderHeading({
+  cover,
   children,
   ...title
-}: TitleProps & { children?: ReactNode }) {
+}: TitleProps & {
+  cover: ComponentProps<typeof BookCover>;
+  children?: ReactNode;
+}) {
   return (
     <div className="book-title">
+      <span className="reader-cover" aria-hidden="true">
+        <BookCover {...cover} jacket />
+      </span>
       <div>
         <Title {...title} />
       </div>
@@ -161,7 +168,7 @@ export function Passage({
           title={playLabel}
           onClick={onPlayCue}
         >
-          <Icon name="play" size={17} />
+          <Icon name={active && playing ? "waveform" : "play"} size={17} />
         </button>
       )}
       {children}
@@ -204,6 +211,24 @@ function Play({
   );
 }
 
+export function ListeningLine({
+  children,
+  onStudy,
+}: {
+  children: ReactNode;
+  onStudy(): void;
+}) {
+  return (
+    <div className="coast-listen-copy">
+      {children}
+      <button type="button" className="listen-study" onClick={onStudy}>
+        <Icon name="book" size={17} />
+        Study sentence
+      </button>
+    </div>
+  );
+}
+
 export function Listening({
   cover,
   action,
@@ -218,11 +243,13 @@ export function Listening({
     <div className="book-listen">
       <div className="book-record" data-coast-studio="">
         <div data-active={!!action?.playing}>
-          <BookCover {...cover} />
+          <BookCover {...cover} jacket />
         </div>
         {action && <Play {...action} large />}
       </div>
-      <Title {...title} />
+      <div className="record-caption">
+        <Title {...title} />
+      </div>
       {children}
     </div>
   );

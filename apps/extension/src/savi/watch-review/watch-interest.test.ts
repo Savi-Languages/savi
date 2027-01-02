@@ -150,12 +150,12 @@ describe('study controls', () => {
     test('replays the previous line during gaps and the first line before subtitles begin', async () => {
         button('Replay previous line').click();
         await flush();
-        expect(replay).toHaveBeenCalledWith(1000);
+        expect(replay).toHaveBeenCalledWith(650);
         video.currentTime = 0;
         video.dispatchEvent(new Event('timeupdate'));
         button('Play first line').click();
         await flush();
-        expect(replay).toHaveBeenLastCalledWith(1000);
+        expect(replay).toHaveBeenLastCalledWith(650);
     });
     test('disabled controls give visible reasons and update as playback moves', () => {
         expect(button('Reveal text').disabled).toBe(true);

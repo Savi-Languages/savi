@@ -95,10 +95,10 @@ export class VideoBinding {
     _playModes: Set<PlayMode> = new Set([PlayMode.normal]);
     _seekDuration = 3;
     _speedChangeStep = 0.1;
-    _pendingAutoRepeatTargetTimestamp = 0;
+    _pendingAutoRepeatTargetTimestamp?: number;
 
     _resetPendingAutoRepeatTargetTimestamp() {
-        this._pendingAutoRepeatTargetTimestamp = 0;
+        this._pendingAutoRepeatTargetTimestamp = undefined;
     }
 
     readonly video: HTMLMediaElement;

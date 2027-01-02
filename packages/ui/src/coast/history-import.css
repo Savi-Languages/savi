@@ -17,8 +17,8 @@
   width: 100%;
   min-height: 48px;
   border-radius: 12px;
-  background-color: var(--coast-surface);
-  border: 1px solid var(--coast-line);
+  background-color: var(--coast-soft);
+  border: 1px solid transparent;
   color: var(--coast-ink);
   font-weight: 500;
 }
@@ -27,7 +27,7 @@
   border-color: transparent;
 }
 .coast-activity-file {
-  margin-top: 20px;
+  margin-top: 4px;
   display: grid;
   gap: 12px;
   padding: 18px;
@@ -38,8 +38,8 @@
 }
 .coast-activity-file > svg {
   padding: 16px;
-  width: 60px;
-  height: 60px;
+  width: 48px;
+  height: 48px;
   background: var(--coast-surface);
   border-radius: 12px;
   color: var(--coast-link);

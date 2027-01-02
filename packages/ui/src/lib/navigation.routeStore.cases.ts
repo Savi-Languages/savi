@@ -99,12 +99,28 @@ describe("backTarget", () => {
     });
   });
 
+  it("returns to More from settings and Library from direct downloads", () => {
+    expect(backTarget({ page: "settings" })).toEqual({
+      page: "settings",
+      more: true,
+    });
+    expect(backTarget({ page: "settings", drive: true })).toEqual({
+      page: "settings",
+    });
+    expect(backTarget({ page: "settings", background: true })).toEqual({
+      page: "settings",
+    });
+    expect(backTarget({ page: "reading", downloads: true })).toEqual({
+      page: "relisten",
+    });
+  });
+
   it("has no target on the other four pages", () => {
     for (const route of [
       { page: "review" },
       { page: "media" },
       { page: "stats" },
-      { page: "settings" },
+      { page: "settings", more: true },
     ] as Route[]) {
       expect(backTarget(route)).toBeNull();
     }

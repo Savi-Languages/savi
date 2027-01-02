@@ -1,5 +1,5 @@
 import VocabularyNote from "./VocabularyNote";
-import WordProgress from "./WordProgress";
+import WordProgress, { BrowseWords } from "./WordProgress";
 import LoadingLabel from "./LoadingLabel";
 import { useEffect, useMemo, useState } from "react";
 import { startOfLocalDay } from "../lib/localDays";
@@ -79,15 +79,18 @@ export default function CoverageBands({
     };
   }, [lang, windows]);
 
+  const browse = coast ? <BrowseWords /> : null;
   if (state === "loading")
     return (
       <VocabularyNote>
+        {browse}
         <LoadingLabel>Loading…</LoadingLabel>
       </VocabularyNote>
     );
   if (state === "unavailable") {
     return (
       <VocabularyNote>
+        {browse}
         Frequency bands aren't available for this language yet. Use Browse all
         words to open your tracked vocabulary.
       </VocabularyNote>
@@ -96,6 +99,7 @@ export default function CoverageBands({
   if (state === "error" || !data)
     return (
       <VocabularyNote>
+        {browse}
         {error ? <FaultNotice fault={error} /> : "Couldn't load coverage."}
       </VocabularyNote>
     );
@@ -172,6 +176,9 @@ export default function CoverageBands({
   return coast && data.summary ? (
     <WordProgress data={data} windows={windows} detail={detail} />
   ) : (
-    detail
+    <>
+      {browse}
+      {detail}
+    </>
   );
 }

@@ -1,6 +1,8 @@
+import { sentenceStart } from '@savi/shared/sentence-playback';
 import { useCallback, useEffect, useState, useRef } from 'react';
 import { ListRange, TableVirtuosoHandle } from 'react-virtuoso';
 import { keysAreEqual } from '../../services/util';
+import { isTrackSeekable } from '@/lib/settings';
 import { useTranslation } from 'react-i18next';
 import { SubtitleModel, AutoPauseContext } from '@/lib';
 import { SubtitleCollection } from '@/lib/subtitle-collection';
@@ -25,6 +27,7 @@ export function useSubtitleTracking({
     subtitles,
     subtitleCollection,
     length,
+    mediaDurationMs,
     jumpToSubtitle,
     onJumpToSubtitleHandled,
     resizable,
@@ -100,6 +103,8 @@ export function useSubtitleTracking({
     disableKeyEventsRef.current = disableKeyEvents;
     const lengthRef = useRef<number>(0);
     lengthRef.current = length;
+    const mediaDurationRef = useRef(mediaDurationMs);
+    mediaDurationRef.current = mediaDurationMs;
     const hiddenRef = useRef<boolean>(false);
     hiddenRef.current = hidden;
     const lastScrollTimestampRef = useRef<number>(0);
@@ -166,9 +171,12 @@ export function useSubtitleTracking({
                 autoPauseContextRef.current?.startedShowing(slice.startedShowing);
             }
 
-            if (slice.willStopShowing !== undefined) {
-                autoPauseContextRef.current?.willStopShowing(slice.willStopShowing);
-            }
+            const duration = mediaDurationRef.current || lengthRef.current;
+            autoPauseContextRef.current?.observeEnd(Math.min(timestamp, duration), duration, (start, end) =>
+                subtitleCollectionRef.current
+                    .subtitlesIn(start, end)
+                    .filter((subtitle) => isTrackSeekable(settingsRef.current.seekableTracks, subtitle.track))
+            );
 
             requestAnimationRef.current = requestAnimationFrame(update);
         };
@@ -279,7 +287,8 @@ export function useSubtitleTracking({
             (event, subtitle) => {
                 event.preventDefault();
                 event.stopPropagation();
-                onSeek(subtitle.start, settings.alwaysPlayOnSubtitleRepeat || clock.running);
+                const start = autoPauseContextRef.current?.repeatStart(subtitle) ?? sentenceStart(subtitle.start);
+                onSeek(start, settings.alwaysPlayOnSubtitleRepeat || clock.running);
             },
             () => disableKeyEvents,
             () => clock.time(length),

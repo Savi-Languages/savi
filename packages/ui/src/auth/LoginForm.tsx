@@ -1,9 +1,8 @@
+import EntryFrame, { useEntryBack } from "./EntryFrame";
 import WelcomeIntro from "./WelcomeIntro";
 import "../lib/appearance";
-import "../coast/studio/fonts.css";
 import { Glyph } from "../coast/studio/Glyph";
 import FreeStory from "./FreeStory";
-import "./entry.css";
 import LoadingLabel from "../views/LoadingLabel";
 import { useId, useState, type FormEvent } from "react";
 import type { Session, SupabaseClient } from "@supabase/supabase-js";
@@ -26,7 +25,7 @@ interface Props {
 }
 
 /** Shared email/password auth: sign in or create an account (mode toggle).
- *  Self-styled via `.auth-*` in styles.css. */
+ */
 export default function LoginForm({
   client,
   title = "Soak",
@@ -94,9 +93,23 @@ export default function LoginForm({
     setError(null);
     setVerify(false);
   }
+  function welcome() {
+    if (busy) return;
+    setStep("welcome");
+    setPassword("");
+    setVisible(false);
+    setError(null);
+  }
+  useEntryBack(
+    verify
+      ? () => openForm("signin")
+      : step !== "welcome"
+        ? welcome
+        : undefined,
+  );
   if (verify)
     return (
-      <main className="auth entry">
+      <EntryFrame>
         <section className="auth-card entry-result" role="status">
           <div className="entry-symbol">
             <svg
@@ -114,8 +127,8 @@ export default function LoginForm({
           </div>
           <h1>Check your email</h1>
           <p>
-            Confirm the link sent to <bdi>{email}</bdi>, then sign in to {title}
-            .
+            Open the link we sent to <bdi>{email}</bdi> to confirm your email.
+            Then sign in to {title}.
           </p>
           <div className="entry-actions">
             <button className="auth-button" onClick={() => openForm("signin")}>
@@ -133,7 +146,7 @@ export default function LoginForm({
           </div>
           <small>Check your spam folder if the email hasn’t arrived.</small>
         </section>
-      </main>
+      </EntryFrame>
     );
   if (step === "welcome")
     return (
@@ -158,34 +171,19 @@ export default function LoginForm({
   if (step === "story")
     return (
       <main className="auth entry">
-        <FreeStory
-          back={() => setStep("welcome")}
-          login={() => openForm("signin")}
-        />
+        <FreeStory back={welcome} login={() => openForm("signin")} />
       </main>
     );
   return (
-    <main className="auth entry">
+    <EntryFrame back={welcome} busy={busy}>
       <form className="auth-card" onSubmit={onSubmit} aria-busy={busy}>
-        <button
-          className="story-round"
-          type="button"
-          aria-label="Back"
-          disabled={busy}
-          onClick={() => {
-            setStep("welcome");
-            setPassword("");
-            setVisible(false);
-          }}
-        >
-          ←
-        </button>
-        <h1 className="auth-title">{signup ? "Create account" : "Sign in"}</h1>
+        <h1 className="auth-title" key={mode}>
+          {signup ? "Create account" : "Sign in"}
+        </h1>
         <p>
           {signup
-            ? "Use your email to start learning with "
-            : "Continue learning with "}
-          {title}.
+            ? "Keep your stories and saved words together."
+            : "Pick up where you left off in " + title + "."}
         </p>
         <label className="auth-label">
           Email
@@ -211,7 +209,7 @@ export default function LoginForm({
               id={passwordId}
               name="password"
               readOnly={busy}
-              placeholder={signup ? "At least 6 characters" : "Password"}
+              placeholder={signup ? "At least 6 characters" : "Enter password"}
               className="auth-input"
               type={visible ? "text" : "password"}
               enterKeyHint="go"
@@ -226,7 +224,9 @@ export default function LoginForm({
             <button
               type="button"
               aria-label={visible ? "Hide password" : "Show password"}
+              disabled={busy}
               aria-controls={passwordId}
+              aria-pressed={visible}
               onClick={() => setVisible(!visible)}
             >
               <svg
@@ -263,25 +263,25 @@ export default function LoginForm({
         </button>
         <button
           type="button"
-          disabled={busy}
-          className="entry-secondary"
-          onClick={() => {
-            setStep("story");
-            setPassword("");
-            setVisible(false);
-          }}
-        >
-          Try the free story
-        </button>
-        <button
-          type="button"
           className="auth-switch"
           onClick={switchMode}
           disabled={busy}
         >
           {signup ? "Already registered? Sign in" : "Create an account"}
         </button>
+        <button
+          type="button"
+          disabled={busy}
+          className="entry-sample"
+          onClick={() => {
+            setStep("story");
+            setPassword("");
+            setVisible(false);
+          }}
+        >
+          <Glyph name="Play" /> Try the free story
+        </button>
       </form>
-    </main>
+    </EntryFrame>
   );
 }

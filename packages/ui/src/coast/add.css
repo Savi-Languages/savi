@@ -1,0 +1,48 @@
+.coast-add .add-reading {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 4px;
+}
+dialog.reading-dialog.coast-dialog[open] .add-reading button.coast-sheet-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 12px;
+  border: 0;
+  padding: 16px;
+  border-radius: 19px;
+  background: var(--coast-soft);
+  overflow-wrap: anywhere;
+}
+dialog.reading-dialog.coast-dialog[open] .coast-add .coast-sheet-row > svg {
+  background: none;
+  padding: 0;
+  width: 23px;
+  height: 23px;
+  border-radius: 0;
+}
+dialog.reading-dialog.coast-dialog[open]
+  .add-reading
+  button.coast-sheet-row::after {
+  display: none;
+}
+dialog.reading-dialog.coast-dialog[open] .add-reading small {
+  font-size: 13px;
+  line-height: 1.35;
+}
+.coast-add h3 {
+  font-size: 19px;
+  font-weight: 670;
+  letter-spacing: -0.025em;
+  margin: 22px 0 4px;
+}
+.coast-add .coast-model-link {
+  margin-top: 10px;
+}
+@media (max-width: 360px) {
+  dialog.reading-dialog.coast-dialog[open] .add-reading button.coast-sheet-row {
+    padding: 13px;
+    font-size: 15px;
+  }
+}

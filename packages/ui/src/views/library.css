@@ -157,19 +157,8 @@
   border-radius: 4px 8px 8px 4px;
   border-inline-start: 3px solid #8270ac;
 }
-.reading-show-toggle .library-spine {
-  color: var(--accent);
-  background: var(--accent-dim);
-  border: 1px solid #315669;
-  border-radius: 10px;
-  height: 40px;
-  width: 40px;
-}
 .reading-home .reading-show-group .reading-book-open {
   min-height: 54px;
-}
-.reading-show-group .reading-book .library-spine {
-  display: none;
 }
 
 /* Keep secondary actions on the title line

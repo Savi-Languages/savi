@@ -67,6 +67,7 @@ export default function ReadingTextSelection({
       />
       {open && (
         <ReadingDialog
+          surface="selection"
           title="Select a phrase"
           onClose={() => setOpen(false)}
           footer={

@@ -30,6 +30,7 @@ export default function ReviewCardDetails({
   sentenceMeaning,
   renderPassage,
   insideSheet = false,
+  headingReading,
   onDisplayChange,
   onStudyNotes,
   studyCache,
@@ -43,6 +44,7 @@ export default function ReviewCardDetails({
   sentenceMeaning?: ReactNode;
   renderPassage?: (gloss?: string) => ReactNode;
   insideSheet?: boolean;
+  headingReading?: string;
   onDisplayChange?: (value: CardDisplay) => void;
   onStudyNotes?: (text: string) => void;
   studyCache?: ReadingStudyCache;
@@ -144,6 +146,13 @@ export default function ReviewCardDetails({
       return null;
     }
     if (key === "meaning" && !sections.meaning?.length) return savedMeaning;
+    if (
+      key === "reading" &&
+      headingReading &&
+      sections.reading?.length === 1 &&
+      sections.reading[0].textContent?.trim() === headingReading.trim()
+    )
+      return null;
     return (
       <ReviewSection
         key={key}

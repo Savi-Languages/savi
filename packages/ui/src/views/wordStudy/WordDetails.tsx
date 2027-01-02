@@ -323,32 +323,6 @@ export function WordDetails(
           offline={dictionaryOffline}
         />
       )}
-      {token && (dictionaryError || (shownDictionary && studyCache)) && (
-        <details className="reading-study-disclosure">
-          <summary>Dictionary details</summary>
-          <section aria-label="Dictionary details">
-            {dictionaryError && <p>{dictionaryError}</p>}
-            {shownDictionary && studyCache && (
-              <DictionaryCopyButton
-                cache={studyCache}
-                data={shownDictionary}
-                lang={item.lang}
-                term={word}
-                saved={dictionarySaved}
-                onSavedChange={setDictionarySaved}
-                onError={setDictionaryCopyError}
-              />
-            )}
-            {dictionaryCopyError && (
-              <p role="alert">
-                {dictionaryCopyError === "save"
-                  ? "Couldn’t save this definition offline."
-                  : "Couldn’t change the saved definition."}
-              </p>
-            )}
-          </section>
-        </details>
-      )}
       {token && isJapanese && (
         <OfflineKanjiDetails
           term={/\p{Script=Han}/u.test(token.text) ? token.text : word}
@@ -379,7 +353,6 @@ export function WordDetails(
           ))}
         </section>
       )}
-      {item.lang.startsWith("ja") && <ReadingOfflineDictionary compact />}
       <div className="coast-tools">
         <ReadingTextSelection
           key={`questions:${reviewTarget}`}
@@ -431,6 +404,33 @@ export function WordDetails(
             }}
           />
         )}
+      {token && (dictionaryError || (shownDictionary && studyCache)) && (
+        <details className="reading-study-disclosure">
+          <summary>Dictionary details</summary>
+          <section aria-label="Dictionary details">
+            {dictionaryError && <p>{dictionaryError}</p>}
+            {shownDictionary && studyCache && (
+              <DictionaryCopyButton
+                cache={studyCache}
+                data={shownDictionary}
+                lang={item.lang}
+                term={word}
+                saved={dictionarySaved}
+                onSavedChange={setDictionarySaved}
+                onError={setDictionaryCopyError}
+              />
+            )}
+            {dictionaryCopyError && (
+              <p role="alert">
+                {dictionaryCopyError === "save"
+                  ? "Couldn’t save this definition offline."
+                  : "Couldn’t change the saved definition."}
+              </p>
+            )}
+          </section>
+        </details>
+      )}
+      {item.lang.startsWith("ja") && <ReadingOfflineDictionary compact />}
       <WordAnkiExport
         study={props}
         dictionary={shownDictionary}

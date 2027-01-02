@@ -6,13 +6,7 @@
 }
 .coast-drive
   .drive-sync
-  :is(
-    .drive-start,
-    .drive-connected,
-    .drive-summary,
-    .drive-inventory,
-    .drive-pending
-  ) {
+  :is(.drive-connected, .drive-summary, .drive-inventory, .drive-pending) {
   border: none;
   background: var(--coast-soft);
   border-radius: 22px;
@@ -20,21 +14,6 @@
   display: grid;
   gap: 14px;
   overflow-wrap: anywhere;
-}
-.coast-drive .drive-start > div {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  font-size: 18px;
-  font-weight: 650;
-}
-.coast-drive .drive-start svg {
-  width: 50px;
-  height: 50px;
-  padding: 12px;
-  background: var(--coast-wash);
-  color: var(--coast-focus);
-  border-radius: 16px;
 }
 .coast-drive .drive-sync :is(p, small, .hint) {
   display: block;
@@ -67,24 +46,6 @@
   min-height: 0;
 }
 
-.savi-loading-mark {
-  display: inline-block;
-  width: 1em;
-  height: 1em;
-  border-radius: 50%;
-  border: 2px solid currentColor;
-  border-right-color: transparent;
-}
-@media (prefers-reduced-motion: no-preference) {
-  .savi-loading-mark {
-    animation: coast-turn 1s linear infinite;
-  }
-}
-@keyframes coast-turn {
-  to {
-    transform: rotate(360deg);
-  }
-}
 .words-controls button.coast-picker {
   font-size: 14px;
   line-height: 1.35;

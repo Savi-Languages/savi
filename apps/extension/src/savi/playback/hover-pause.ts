@@ -1,3 +1,4 @@
+import { sentenceWindow } from '@savi/shared/sentence-playback';
 import { lineElement, SUBTITLE_CONTAINER } from '../lookup/hover-dict';
 
 interface Cue {
@@ -85,9 +86,18 @@ export class SaviHoverPause {
         const now = this.sources.video.currentTime * 1000;
         const text = textOf(line);
         const track = Number(line.closest('[data-track]')?.getAttribute('data-track') ?? 0);
-        return this.sources
-            .subtitles()
-            .find((cue) => (cue.track ?? 0) === track && cue.start <= now && now < cue.end && cueText(cue) === text);
+        let matchingTail: Cue | undefined;
+        for (const cue of this.sources.subtitles()) {
+            if ((cue.track ?? 0) !== track || cue.start > now) continue;
+            if (cue.end <= now && this.pauseAt(cue) <= now) continue;
+            if (cueText(cue) !== text) continue;
+            if (now < cue.end) return cue;
+            matchingTail = cue;
+        }
+        return matchingTail;
+    }
+    private pauseAt(cue: Cue) {
+        return sentenceWindow(cue.start, cue.end, this.sources.video.duration * 1000).endMs;
     }
     private release() {
         clearTimeout(this.timer);
@@ -178,10 +188,10 @@ export class SaviHoverPause {
             this.cancel();
             return;
         }
-        const remaining = cue.end - video.currentTime * 1000;
+        const remaining = this.pauseAt(cue) - video.currentTime * 1000;
         // Check the media clock, not elapsed wall time: buffering and rate changes
-        // must not move the pause to a different subtitle. A tiny lead keeps text visible.
-        if (remaining <= 15) {
+        // must not shorten the tail.
+        if (remaining <= 0) {
             this.ownsPause = true;
             // A lost bridge request must not claim an unrelated manual pause later.
             this.acknowledgementTimer = setTimeout(() => {
@@ -189,7 +199,7 @@ export class SaviHoverPause {
             }, 2000);
             this.sources.pause();
         } else {
-            this.timer = setTimeout(this.tick, Math.max(4, Math.min(50, (remaining - 10) / (video.playbackRate || 1))));
+            this.timer = setTimeout(this.tick, Math.max(4, Math.min(50, remaining / (video.playbackRate || 1))));
         }
     };
 }

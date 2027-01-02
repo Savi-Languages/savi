@@ -61,6 +61,7 @@ export interface SubtitlePlayerProps {
     subtitles?: DisplaySubtitleModel[];
     subtitleCollection: SubtitleAnnotations | SubtitleCollection<DisplaySubtitleModel>;
     length: number;
+    mediaDurationMs?: number;
     jumpToSubtitle?: SubtitleModel;
     onJumpToSubtitleHandled?: () => void;
     compressed: boolean;

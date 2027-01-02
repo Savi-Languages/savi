@@ -1,3 +1,4 @@
+import { sentenceStart } from '@savi/shared/sentence-playback';
 import { VideoAnchor } from '../playback/anchor';
 import { WatchMoments } from './interest/WatchMoments';
 import type { Cue } from './interest/cue';
@@ -236,12 +237,13 @@ export class SaviWatchInterest extends WatchMoments {
             return;
         }
         try {
-            if (this.deps.replay) await this.deps.replay(cue.start);
+            const start = sentenceStart(cue.start);
+            if (this.deps.replay) await this.deps.replay(start);
             else if (this.deps.seek && this.deps.play) {
-                this.deps.seek(cue.start / 1000);
+                this.deps.seek(start / 1000);
                 this.deps.play();
             } else {
-                this.deps.video.currentTime = cue.start / 1000;
+                this.deps.video.currentTime = start / 1000;
                 await this.deps.video.play();
             }
             if (!this.bound || generation !== this.generation) return;

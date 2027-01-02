@@ -1,5 +1,7 @@
 import { installFixtureVoice } from "./syntheticVoice";
 import { NetflixImportSection } from "@savi/ui";
+import { createPortal } from "react-dom";
+import { CompactPlayer } from "../../../packages/ui/src/views/MiniPlayer";
 import { createRoot } from "react-dom/client";
 import { useState } from "react";
 import "../src/index.css";
@@ -362,8 +364,32 @@ if (surface === "takes") {
     { replace: true },
   );
 }
+function ReviewDockFixture() {
+  const [host, mountHost] = useState<HTMLDivElement | null>(null);
+  const [playing, setPlaying] = useState(false);
+  const [closed, dismiss] = useState(false);
+  return (
+    <AppShell route={{ page: "review" }} mountHost={mountHost}>
+      <WatchingReview onBack={() => location.reload()} />
+      {host &&
+        !closed &&
+        createPortal(
+          <CompactPlayer
+            title="海辺の手紙"
+            playing={playing}
+            toggle={() => setPlaying((p) => !p)}
+            dismiss={() => dismiss(true)}
+          />,
+          host,
+        )}
+    </AppShell>
+  );
+}
+
 createRoot(document.getElementById("root")!).render(
-  surface === "consent" ? (
+  params.has("reviewDock") ? (
+    <ReviewDockFixture />
+  ) : surface === "consent" ? (
     <ConsentScreen onDecline={() => {}} />
   ) : surface === "current-audio" ||
     surface === "continuous-audio" ||

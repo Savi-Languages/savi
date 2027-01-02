@@ -1,0 +1,102 @@
+/* Only the interactive review uses the live card presentation. */
+.sessionStage[data-study] .sessionHead {
+  padding: 10px clamp(10px, 3cqw, 24px);
+  grid-template-columns: 1fr minmax(100px, min(40%, 280px)) 1fr;
+  gap: 4px;
+}
+.sessionStage[data-study] .sessionHead .ib {
+  width: 44px;
+  height: 44px;
+}
+.sessionStage[data-study] .questionBody {
+  max-width: 568px;
+  padding-inline: clamp(17px, 5.5cqw, 26px);
+}
+.sessionStage[data-study]:not(.answered) .questionBody {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding-block: 10px;
+}
+.sessionStage[data-study] .study-prompt {
+  flex: 1;
+  max-height: 490px;
+  gap: 19px;
+}
+.sessionStage[data-study] .rateFoot {
+  padding: 10px clamp(17px, 5.5cqw, 26px);
+  padding-bottom: max(16px, env(safe-area-inset-bottom));
+  max-width: 568px;
+}
+.sessionStage[data-study] .rateFoot .cardMore {
+  margin: 0 0 8px;
+  font-size: 15px;
+}
+.sessionStage[data-study] .rateKeys .rateKey {
+  min-height: 60px;
+  border-radius: 18px;
+}
+.sessionStage[data-study] .questionFace .gloss {
+  line-height: 1.36;
+  text-wrap: balance;
+  font-size: clamp(21px, 6cqw, 27px);
+}
+.sessionStage[data-study] .answerTerm .ib {
+  height: 44px;
+  width: 44px;
+  left: calc(100% + 12px);
+}
+.sessionStage[data-study] .cardYomi {
+  font-size: 19px;
+  margin: 0;
+}
+.sessionStage[data-study] .cardYomi:empty,
+.sessionStage[data-study] .moreSense:empty {
+  display: none;
+}
+.sessionStage[data-study] .answerDef {
+  margin: 0;
+}
+.sessionStage[data-study] .answerDef .moreSense {
+  line-height: 1.45;
+  font-size: 15px;
+}
+.sessionStage[data-study] .revealExtra {
+  max-width: 100%;
+  border: 0;
+  padding: 0;
+  margin: 26px 0 0;
+}
+.sessionStage[data-study].answered .questionFace {
+  gap: 6px;
+  padding: 16px 12px 20px;
+  border-radius: 24px;
+  background: linear-gradient(155deg, var(--coast-soft), var(--coast-wash));
+}
+.sessionStage[data-study].answered .answerTerm h1[lang="ja"] {
+  font-size: clamp(40px, 13.5cqw, 61px);
+}
+.sessionStage[data-study].answered .answerTerm h1[data-phrase] {
+  font-size: 29px;
+}
+.sessionStage[data-study] .answerTerm .ib {
+  background: var(--coast-canvas);
+}
+@container reviewStage (max-height:490px) {
+  .sessionStage[data-study] .sessionHead {
+    padding-block: 4px;
+  }
+  .sessionStage[data-study] .rateFoot {
+    padding-block: 5px;
+  }
+  .sessionStage[data-study] .rateFoot .cardMore {
+    margin: 0;
+  }
+  .sessionStage[data-study] .study-prompt {
+    gap: 9px;
+  }
+  .sessionStage[data-study] .revealExtra {
+    margin: 0;
+  }
+}

@@ -68,10 +68,13 @@ function capturedSeries(title?: string): string | null {
     /^(.+?)[\s._-]+S\d{1,3}E\d{1,4}[\s._-]+(.+)$/i,
   );
   if (!match) return null;
-  const tags = match[2].toLowerCase().split(/[\s._-]+/);
-  if (!tags.includes("netflix") || !tags.every((t) => TRACK_TAGS.has(t)))
-    return null;
+  if (!isTrackMetadata(match[2])) return null;
   return match[1].replace(/[._]+/g, " ").trim() || null;
+}
+
+function isTrackMetadata(value: string) {
+  const tags = value.toLowerCase().split(/[\s._-]+/);
+  return tags.includes("netflix") && tags.every((t) => TRACK_TAGS.has(t));
 }
 
 const TRACK_TAGS = new Set([
@@ -278,4 +281,26 @@ export function compareEpisodesLatestFirst(
   if (aAt === null && bAt !== null) return 1;
   // Stable, deterministic tail for markerless, undated legacy ids.
   return b.id.localeCompare(a.id);
+}
+
+// Readable labels are also searchable. Preserve the raw code for options,
+// accessibility and people who search by the captured filename.
+export function episodeNumbers(label: string) {
+  const code = /^S(\d+)E(\d+)$/i.exec(label);
+  return {
+    number: code ? "Episode " + Number(code[2]) : "",
+    season: code ? "Season " + Number(code[1]) : "",
+    firstSeason: code !== null && Number(code[1]) === 1,
+  };
+}
+
+// Platform metadata is not an episode title. Keep genuine titles intact,
+// including titles containing a platform name or multiple hyphens.
+export function episodeSubtitle(label: string, title: string) {
+  if (!/^S\d+E\d+$/i.test(label)) return;
+  const match = cleanTitle(title).match(
+    /(?:^|[^a-z0-9])(S\d+E\d+)\s*[-–—:·]\s*(.+)$/i,
+  );
+  if (!match || match[1].toLowerCase() !== label.toLowerCase()) return;
+  if (!isTrackMetadata(match[2])) return match[2];
 }

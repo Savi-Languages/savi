@@ -58,6 +58,7 @@ export default function FindBook({
   }, [doc, query, bookmarks, tab]);
   return (
     <ReadingDialog
+      surface="search"
       sheet
       title="Book contents"
       heading="Find in book"

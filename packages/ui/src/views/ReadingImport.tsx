@@ -243,6 +243,7 @@ export default function ReadingImport({
               <textarea
                 disabled={busy || restoring || !!draft}
                 className="coast-paste"
+                placeholder="Paste a passage to read…"
                 value={passage}
                 onChange={(e) => {
                   changedFiles.current.text = true;
@@ -469,13 +470,14 @@ export default function ReadingImport({
         </details>
       )}
       {origin !== "device-capture" && (
-        <details open={!preview} className="reading-import-storage">
-          <summary>Storage and sync</summary>
+        <aside className="import-storage-note" aria-label="Storage and sync">
+          <Icon name="cloud" size={19} />
           <p>
-            Your text syncs to your Soak account. Audio stays on this device
-            until you choose Drive sync.
+            <strong>Storage and sync</strong>
+            Text syncs to your account. Audio stays on this device until you
+            turn on Drive sync.
           </p>
-        </details>
+        </aside>
       )}
     </ReadingDialog>
   );

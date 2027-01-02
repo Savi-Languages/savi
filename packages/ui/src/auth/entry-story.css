@@ -1,0 +1,257 @@
+.auth.entry:has(.free-story) {
+  padding-block: max(10px, env(safe-area-inset-top))
+    max(20px, env(safe-area-inset-bottom));
+}
+.entry .free-story {
+  width: min(100%, 520px);
+  display: flex;
+  flex-direction: column;
+  min-height: min(870px, calc(100dvh - 30px));
+  gap: 12px;
+}
+.free-story > header,
+.free-story footer,
+.preview-study .sample-term,
+.preview-kanji li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.free-story > header:first-child {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+}
+.free-story > header:first-child .story-round {
+  justify-self: start;
+}
+.free-story > header:first-child button:last-child {
+  justify-self: end;
+}
+.free-story > header small,
+.preview-study .sample-kind {
+  color: var(--coast-muted);
+  font:
+    600 14px/1.5 DM,
+    system-ui,
+    sans-serif;
+  text-transform: none;
+}
+.free-story > header small {
+  letter-spacing: 0.01em;
+}
+.free-story > header small.story-number {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.07em;
+}
+.entry .free-story > header button:not(.story-round) {
+  color: var(--coast-focus);
+  background: transparent;
+}
+.entry .free-story .sample-art {
+  height: clamp(140px, 27dvh, 284px);
+}
+.entry .free-story > h1 {
+  margin: 8px 0 0;
+  font:
+    620 27px/1.45 "Yu Mincho",
+    "Noto Serif CJK JP",
+    serif;
+  letter-spacing: 0;
+}
+.entry .sample-text {
+  flex-grow: 1;
+}
+.entry .free-story .sample-sentence {
+  padding: 14px 16px;
+  background: var(--coast-wash);
+  border-radius: 20px;
+  color: var(--coast-ink);
+  font:
+    510 clamp(21px, 6vw, 25px)/2 "Yu Mincho",
+    serif;
+  overflow-wrap: anywhere;
+}
+.entry .sample-sentence button {
+  display: inline-block;
+  vertical-align: baseline;
+  min-height: 0;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border-radius: 6px;
+  padding: 0;
+}
+.entry .sample-sentence rt {
+  font-size: 0.47em;
+}
+.entry .sample-sentence button:is(:hover, :focus-visible) {
+  background: var(--coast-canvas);
+  color: var(--coast-speaking);
+}
+.entry .sample-text > p {
+  margin: 14px 4px;
+}
+.entry .free-story .preview-hint {
+  font-size: 14px;
+}
+.free-story progress {
+  display: block;
+  appearance: none;
+  overflow: hidden;
+  border: none;
+  width: 100%;
+  height: 6px;
+  border-radius: 12px;
+  background: var(--coast-line);
+}
+.free-story progress::-webkit-progress-bar {
+  background: var(--coast-line);
+}
+.free-story progress::-webkit-progress-value {
+  background: var(--coast-accent);
+  border-radius: 12px;
+}
+.free-story progress::-moz-progress-bar {
+  background: var(--coast-accent);
+}
+.entry .free-story footer {
+  justify-content: center;
+  gap: 32px;
+  padding-top: 6px;
+}
+.entry .free-story footer .story-play {
+  background: var(--coast-accent);
+  color: var(--coast-on-accent);
+  width: 66px;
+  height: 66px;
+  border-radius: 50%;
+}
+.free-story dialog.reading-dialog[open] > div > header > button {
+  margin-inline-start: auto;
+}
+.preview-study {
+  color: var(--coast-ink);
+  overflow-wrap: anywhere;
+}
+.preview-study .sample-term h3 {
+  font:
+    600 38px/1.35 "Yu Mincho",
+    serif;
+  margin: 0;
+}
+.preview-study .sample-term small {
+  font-size: 17px;
+  color: var(--coast-study-blue);
+  white-space: nowrap;
+}
+.entry .preview-study .sample-term button {
+  background: var(--coast-wash);
+  color: var(--coast-focus);
+  flex: none;
+}
+.preview-study > strong {
+  display: inline-block;
+  font-size: 18px;
+  margin-block: 12px;
+}
+.preview-study .sample-kind {
+  margin-left: 12px;
+  background: var(--coast-soft);
+  border-radius: 22px;
+  padding: 4px 10px;
+}
+.preview-kanji {
+  margin: 6px 0 16px;
+  border-top: 1px solid var(--coast-line);
+  padding-top: 14px;
+}
+.preview-kanji h3 {
+  margin: 0;
+  font-size: 15px;
+  color: var(--coast-muted);
+  font-weight: 600;
+}
+.preview-kanji ul {
+  list-style: none;
+  display: grid;
+  margin: 10px 0;
+  padding: 14px;
+  gap: 12px;
+  background: var(--coast-soft);
+  border-radius: 18px;
+}
+.preview-kanji li {
+  justify-content: start;
+}
+.preview-kanji li > span {
+  display: grid;
+  place-items: center;
+  background: var(--coast-canvas);
+  color: var(--coast-study-blue);
+  font-size: 22px;
+  border-radius: 14px;
+  min-width: 50px;
+  min-height: 50px;
+}
+.preview-kanji small {
+  display: block;
+  color: var(--coast-muted);
+  font-size: 15px;
+}
+.entry .preview-study p {
+  font-size: 15px;
+}
+.preview-study section {
+  padding: 14px 16px;
+  border-radius: 18px;
+  background: var(--coast-soft);
+  margin-block: 16px;
+}
+.entry .preview-study p[lang] {
+  font:
+    520 20px/1.8 "Yu Mincho",
+    serif;
+  color: var(--coast-ink);
+  margin-bottom: 8px;
+}
+.preview-study mark {
+  color: var(--coast-speaking);
+  background: var(--coast-wash);
+}
+@media (min-width: 768px) {
+  .free-story dialog.reading-dialog[open] {
+    margin: auto;
+  }
+}
+@media (min-width: 960px) {
+  .entry .free-story {
+    width: min(100%, 1040px);
+    min-height: 0;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    column-gap: 64px;
+    grid-template-rows: auto auto auto 1fr auto auto;
+  }
+  .entry .free-story > header:first-child {
+    grid-column: 1/-1;
+    margin-bottom: 10px;
+  }
+  .entry .free-story .sample-art {
+    grid-row: 2 / -1;
+    height: clamp(460px, 67dvh, 720px);
+    border-radius: 32px;
+  }
+  .free-story > footer {
+    grid-column: 2;
+  }
+}
+@media (max-height: 690px) and (max-width: 959px) {
+  .entry .free-story .sample-art {
+    height: 122px;
+  }
+  .entry .free-story {
+    gap: 6px;
+  }
+}

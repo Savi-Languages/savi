@@ -4,9 +4,26 @@ import {
   compareEpisodesLatestFirst,
   displayTitle,
   episodeLabel,
+  episodeSubtitle,
   showGroups,
   showOf,
 } from "./episodeDisplay";
+
+describe("episodeSubtitle", () => {
+  it("skips track names without dropping real episode titles", () => {
+    for (const suffix of ["Netflix-ja", "Japanese-Netflix.srt"]) {
+      expect(
+        episodeSubtitle("S01E04", "Series-S01E04-" + suffix),
+      ).toBeUndefined();
+    }
+    expect(episodeSubtitle("S01E04", "Series-S01E04-Netflix-and-Chill")).toBe(
+      "Netflix-and-Chill",
+    );
+    expect(episodeSubtitle("S01E04", "Series S01E04 · 風の便り")).toBe(
+      "風の便り",
+    );
+  });
+});
 
 describe("showOf", () => {
   it("prefers the daemon's verbatim show over the sanitized folder", () => {

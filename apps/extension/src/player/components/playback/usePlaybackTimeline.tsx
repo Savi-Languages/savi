@@ -26,10 +26,10 @@ export function usePlaybackTimeline({
 }: PlayerProps) {
     const [playModes, setPlayModes] = useState<Set<PlayMode>>(new Set([PlayMode.normal]));
     const playModesRef = useRef<Set<PlayMode>>(new Set([PlayMode.normal]));
-    const pendingAutoRepeatTargetTimestamp = useRef<number>(0);
+    const pendingAutoRepeatTargetTimestamp = useRef<number | undefined>(undefined);
     const lastSeekDurationRef = useRef<number>(0);
     const resetPendingAutoRepeatTargetTimestamp = useCallback(() => {
-        pendingAutoRepeatTargetTimestamp.current = 0;
+        pendingAutoRepeatTargetTimestamp.current = undefined;
     }, []);
     const [subtitlesSentThroughChannel, setSubtitlesSentThroughChannel] = useState<boolean>();
     const subtitlesRef = useRef<DisplaySubtitleModel[]>(undefined);
@@ -96,13 +96,12 @@ export function usePlaybackTimeline({
                 resetPendingAutoRepeatTargetTimestamp();
             }
 
+            autoPauseContextRef.current?.seekTo(time);
             clock.setTime(time);
 
             if (forwardToMedia) {
                 await mediaAdapter.seek(time / 1000);
             }
-
-            autoPauseContextRef.current?.clear();
         },
         [mediaAdapter, resetPendingAutoRepeatTargetTimestamp]
     );
@@ -157,10 +156,11 @@ export function usePlaybackTimeline({
             }
 
             if (isRepeatEnabled) {
+                const start = autoPauseContextRef.current!.repeatStart(subtitle);
                 if (isAutoPauseAtEndEnabled) {
-                    pendingAutoRepeatTargetTimestamp.current = subtitle.start;
+                    pendingAutoRepeatTargetTimestamp.current = start;
                 } else {
-                    seek(subtitle.start, clock, true);
+                    seek(start, clock, true);
                 }
                 return;
             }

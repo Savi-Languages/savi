@@ -200,9 +200,12 @@ export default function WordList({
         />
       </div>
       {!loading && !error && (
-        <h2 aria-live="polite">
-          {total.toLocaleString()} {total === 1 ? "word" : "words"}
-        </h2>
+        <div className="words-count">
+          <h2 aria-live="polite">
+            {total.toLocaleString()} {total === 1 ? "word" : "words"}
+          </h2>
+          {total > 0 && <span>Recall</span>}
+        </div>
       )}
 
       {error ? (
@@ -262,7 +265,6 @@ function WordRow({ word }: { word: WordListRow }) {
   const [open, setOpen] = useState(false);
   const lang = useAppLang();
   const label = BUCKET_LABEL[word.bucket];
-  const overdue = word.dueAtMs !== null && word.dueAtMs <= Date.now();
   const percent = Math.round(
     Math.min(1, Math.max(0, word.retrievability ?? word.proficiency)) * 100,
   );
@@ -270,7 +272,7 @@ function WordRow({ word }: { word: WordListRow }) {
     <li>
       <button className="word-line" onClick={() => setOpen(true)}>
         <TitleAndDescription
-          title={word.lemma}
+          title={<span lang={lang}>{word.lemma}</span>}
           description={
             <>
               {label} · {word.exposures}{" "}
@@ -288,6 +290,7 @@ function WordRow({ word }: { word: WordListRow }) {
       {open && (
         <WordRecall
           word={word}
+          status={label}
           percent={percent}
           lang={lang}
           due={dueLabel(word)}
@@ -295,116 +298,13 @@ function WordRow({ word }: { word: WordListRow }) {
           play={(reading) => speak(reading, lang, {})}
           close={() => setOpen(false)}
         >
-          <div className="word-row-details">
-            {open && lang === "ja" && <WordEstimates word={word} />}
-            {/* Every figure carries its own noun. The first cut read
-            "41 times · 2d ago · due now" — three bare quantities the reader
-            has to guess the meaning of, and "2d ago due now" in particular
-            looks like one self-contradicting phrase. */}
-            <div
-              className={
-                "mt-0.5 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted"
-              }
-            >
-              <span>
-                met{" "}
-                <span className={"tabular-nums text-text"}>
-                  {word.exposures}×
-                </span>{" "}
-                over{" "}
-                <span className="tabular-nums text-text">
-                  {word.exposureDays}
-                </span>{" "}
-                day
-                {word.exposureDays === 1 ? "" : "s"}
-              </span>
-              <span>last seen {relativeDay(word.lastSeenMs)}</span>
-              <span className={overdue ? "text-flag" : undefined}>
-                {dueLabel(word)}
-              </span>
-            </div>
-            {/* Stability determines the 21-day threshold for known words. */}
-            {word.stability !== null && (
-              <div
-                className={
-                  "mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted"
-                }
-              >
-                <Figure
-                  label="holds"
-                  value={formatDays(word.stability)}
-                  title={`\
-Stability: predicted recall reaches 90% in roughly ${formatDays(
-                    word.stability,
-                  )}. Soak counts a word as known at 21d.`}
-                />
-                {word.difficulty !== null && (
-                  <Figure
-                    label="difficulty"
-                    value={`${word.difficulty.toFixed(1)}/10`}
-                    title={
-                      "How much effort this word takes to learn. Specific " +
-                      "to the item and your history with it. It " +
-                      "doesn't decay while you're away."
-                    }
-                  />
-                )}
-                {word.urgency !== null && (
-                  <Figure
-                    label="urgency"
-                    value={word.urgency.toFixed(2)}
-                    title={
-                      "How much more this word gains from being reviewed NOW " +
-                      "rather than whenever it would come up on its own. " +
-                      "Only the ordering is meaningful. It is the " +
-                      "order the flashcard queue uses."
-                    }
-                  />
-                )}
-              </div>
-            )}
-          </div>
+          {lang === "ja" && <WordEstimates word={word} />}
         </WordRecall>
       )}
     </li>
   );
 }
 
-/** One labelled figure — the label is the point; a bare number in a row of
- *  numbers is noise. */
-function Figure({
-  label,
-  value,
-  title,
-}: {
-  label: string;
-  value: string;
-  title: string;
-}) {
-  return (
-    <span
-      title={title}
-      className={
-        "cursor-help decoration-dotted underline-offset-2 hover:underline"
-      }
-    >
-      {label} <span className="tabular-nums text-text">{value}</span>
-    </span>
-  );
-}
-
-/** Stability reads as a duration, not a float: "holds 34d" beats "34.2". */
-function formatDays(days: number): string {
-  if (days < 1) return `${Math.round(days * 24)}h`;
-  if (days < 60) return `${Math.round(days)}d`;
-  if (days < 730) return `${Math.round(days / 30)}mo`;
-  return `${Math.round(days / 365)}y`;
-}
-
-/** Proficiency as a bar plus its number. The bar alone is unreadable at these
- *  widths once several rows sit near the top of the range, and the number IS
- *  interpretable here: FSRS retrievability is a calibrated probability of
- *  recalling the word right now, not an invented score. */
 /** "due now" / "in 3d" / "not in review". Urgency itself is a model-internal
  *  quantity with no unit a reader can interpret, so the list shows the DUE
  *  date it implies and sorts by the urgency underneath.

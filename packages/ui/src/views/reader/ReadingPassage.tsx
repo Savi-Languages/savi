@@ -12,7 +12,8 @@ import {
   WordSurface,
   type TranslationState,
 } from "../PassageText";
-import { Passage } from "../ReadListenPage";
+import { ListeningLine, Passage } from "../ReadListenPage";
+import { Glyph } from "../../coast/studio/Glyph";
 import ReadingWordButton from "../ReadingWordButton";
 import Icon from "../Icon";
 import { hiraganaReading } from "../../lib/readingFurigana";
@@ -70,7 +71,7 @@ function passageWords(tokens: ReadingToken[]) {
 // Only the active passage receives clock updates; a long book must not rebuild
 // thousands of word buttons on every audio tick.
 export const ReadingPassage = memo(function ReadingPassage({
-  listenOnly = false,
+  listenSize,
   index,
   sentence,
   lang,
@@ -86,7 +87,7 @@ export const ReadingPassage = memo(function ReadingPassage({
   onOpen,
   onSeek,
 }: {
-  listenOnly?: boolean;
+  listenSize?: number;
   index: number;
   sentence: ReadingSentence;
   lang: string;
@@ -100,7 +101,7 @@ export const ReadingPassage = memo(function ReadingPassage({
   translationLoader?: SubtitleTranslationLoader;
   bookmarked: boolean;
   onOpen: (index: number, token?: ReadingToken) => void;
-  onSeek?: (timeMs: number) => void;
+  onSeek?: (timeMs: number, passage?: number) => void;
 }) {
   const tokens = useMemo(
     () => readingTokens(sentence.text, sentence.words, evidence, lang),
@@ -111,7 +112,7 @@ export const ReadingPassage = memo(function ReadingPassage({
   const start = sentence.startMs;
   const isJapanese = matchesLanguage(lang, "ja");
   const line = (
-    <p lang={lang}>
+    <p lang={lang} data-size={listenSize}>
       {words.map(({ token, index: i, offset, prefix, suffix }) => {
         const rawReading =
           token.reading ??
@@ -168,12 +169,12 @@ export const ReadingPassage = memo(function ReadingPassage({
       source={lang}
     />
   );
-  if (listenOnly)
+  if (listenSize !== undefined)
     return (
-      <div className="coast-listen-copy">
+      <ListeningLine onStudy={() => onOpen(index)}>
         {line}
         {translation}
-      </div>
+      </ListeningLine>
     );
   return (
     <Fragment>
@@ -185,7 +186,7 @@ export const ReadingPassage = memo(function ReadingPassage({
         data-bookmarked={bookmarked || undefined}
         playLabel={`Play passage ${index + 1}`}
         onPlayCue={
-          onSeek && start !== undefined ? () => onSeek(start) : undefined
+          onSeek && start !== undefined ? () => onSeek(start, index) : undefined
         }
       >
         {line}
@@ -193,10 +194,15 @@ export const ReadingPassage = memo(function ReadingPassage({
         <button
           className="reading-study"
           aria-label={`Open passage ${index + 1}`}
-          title={`Study passage ${index + 1}`}
+          title={bookmarked ? "Study saved passage" : "Study passage"}
+          aria-description={bookmarked ? "Saved" : undefined}
           onClick={() => onOpen(index)}
         >
-          <Icon name={bookmarked ? "check" : "book"} size={17} />
+          {bookmarked ? (
+            <Glyph name="Bookmark" />
+          ) : (
+            <Icon name="book" size={17} />
+          )}
         </button>
       </Passage>
     </Fragment>

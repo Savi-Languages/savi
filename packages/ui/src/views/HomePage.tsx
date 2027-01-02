@@ -1,8 +1,10 @@
+import { readingCaption } from "./library/readingCaption";
+import { LoadingMark } from "./LoadingLabel";
 import { usePageSnapshot } from "../lib/usePageSnapshot";
 import { readingPercent } from "../lib/reading";
 import { languageLabel } from "./languageLabel";
 import { useReadingSummaries } from "../lib/useReadingSummaries";
-import { useAppLang, langName } from "../lib/appLang";
+import { useAppLang } from "../lib/appLang";
 import { latestEpisodeReadings } from "../lib/episodeReading";
 import { matchesLanguage } from "../lib/languageTag";
 import { navigate } from "../lib/navigation";
@@ -40,9 +42,8 @@ function clock(ms: number) {
 }
 function entry(b: ReadingSummary) {
   return {
-    title: b.title,
+    ...readingCaption(b),
     source: b.source,
-    series: b.source?.showTitle || b.author || langName(b.lang),
     time: b.durationMs ? clock(b.durationMs) : shelfProgress(b),
   };
 }
@@ -84,7 +85,13 @@ export default function HomePage() {
       .getReviewOverview(lang)
       .then(({ backlogSize: n }) => {
         if (active && Number.isFinite(n))
-          setReady(n === 1 ? "1 card ready" : n + " cards ready");
+          setReady(
+            n <= 0
+              ? "All caught up"
+              : n === 1
+                ? "1 card ready"
+                : n.toLocaleString() + " cards ready",
+          );
       })
       .catch(() => {});
     return () => {
@@ -106,17 +113,21 @@ export default function HomePage() {
           : shelfProgress(first),
       }
     : {
+        cover:
+          !books && !error ? (
+            <span className="soak-library-wait">
+              <LoadingMark />
+            </span>
+          ) : undefined,
         label: "Library",
         progress: 0,
         time: "",
         title: error
-          ? "Open Library"
+          ? "Recent titles unavailable"
           : books
             ? "Find something to read"
             : "Loading your library…",
-        series: error
-          ? "Could not load recent titles"
-          : "Browse shows and books",
+        series: error ? "Open Library" : "Browse shows and books",
       };
   return (
     <>
@@ -134,13 +145,16 @@ export default function HomePage() {
         }}
       >
         <Home
+          state={
+            first ? "ready" : error ? "error" : books ? "empty" : "loading"
+          }
           minutes={minutes}
           data={{
             language: languageLabel(lang),
             lang,
             resume,
             next: next.map(entry),
-            ready: ready ?? "Review vocabulary",
+            ready: ready ?? "",
           }}
         />
       </CoastPage>

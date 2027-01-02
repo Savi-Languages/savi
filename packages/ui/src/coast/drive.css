@@ -9,16 +9,7 @@
     sans-serif;
 }
 .drive-sync .drive-start {
-  padding: 20px;
-  background: var(--coast-wash);
-  border-radius: 18px;
-}
-.drive-start > div {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  font-size: 18px;
-  font-weight: 680;
+  padding: 0;
 }
 .drive-start small {
   display: block;
@@ -26,7 +17,6 @@
   font-size: 14px;
   font-weight: 510;
 }
-.drive-start > div > svg,
 .drive-actions > svg {
   width: 54px;
   height: 54px;
@@ -157,19 +147,69 @@ dialog.coast-dialog[open] .drive-actions button.coast-sheet-row {
   padding-inline: 0;
 }
 dialog.coast-dialog[open] .drive-actions label.coast-vault-pause {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  text-align: start;
   align-items: center;
-  justify-content: space-between;
   gap: 12px;
   min-height: 56px;
   font-size: 15px;
 }
-dialog.coast-dialog[open] .coast-vault-pause input[type="checkbox"] {
-  width: 44px;
-  height: 26px;
+.drive-sync label.settings-toggle > input[role="switch"] {
   min-height: 0;
-  padding: 0;
   flex-shrink: 0;
+}
+.drive-sync label.settings-toggle > input:disabled {
+  opacity: 0.6;
+}
+.settings-page .field.drive-sync {
+  padding-top: 0;
+  border-top: none;
+  margin-top: 0;
+}
+.settings-page .drive-sync > label.drive-switch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin: 0;
+  padding: 18px;
+  background: var(--coast-wash);
+  color: var(--coast-ink);
+  font-size: 16px;
+  line-height: 1.45;
+  font-weight: 630;
+  border: 0;
+  border-radius: 20px;
+}
+.settings-page .drive-sync > label.drive-switch + p.drive-explain {
+  padding: 0 4px;
+  background: none;
+  margin: 0;
+}
+.settings-page .drive-sync .drive-connected .coast-sheet-row {
+  display: flex;
+  justify-content: start;
+  gap: 12px;
+  align-items: center;
+  font-weight: 600;
+  text-align: start;
+}
+.settings-page .drive-sync .drive-connected .coast-sheet-row small {
+  font-size: 14px;
+  font-weight: 480;
+}
+.settings-page
+  .drive-sync
+  .drive-connected
+  > .coast-sheet-row
+  > svg:last-child {
+  margin-left: auto;
+}
+.settings-page .drive-sync > .drive-summary {
+  padding: 0;
+  background: none;
+  border: 0;
 }
 
 dialog.coast-dialog[open] .drive-actions:has(#drive-vault) {
@@ -243,4 +283,57 @@ dialog.coast-dialog[open] .drive-actions:has(#drive-vault) .coast-sheet-done {
     > header {
     padding-bottom: 6px;
   }
+}
+
+.coast-drive .drive-sync .drive-start > button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  background: var(--coast-accent);
+  color: var(--coast-on-accent);
+  min-height: var(--coast-control);
+  font-size: 16px;
+  font-weight: 640;
+}
+.coast-drive .drive-sync {
+  margin-top: 0;
+}
+.coast-drive .drive-sync .drive-start,
+.coast-drive .drive-sync .drive-summary {
+  background: none;
+  padding: 0;
+  border: none;
+}
+.coast-drive .drive-sync .drive-summary {
+  gap: 4px;
+  margin-top: 6px;
+}
+.drive-sync .drive-start > button:disabled {
+  opacity: 0.58;
+}
+.drive-sync .drive-explain,
+.coast-drive .drive-sync p.drive-explain {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 16px;
+  background: var(--coast-soft);
+  border-radius: 18px;
+  margin-top: 14px;
+}
+.drive-sync .drive-explain svg {
+  flex: none;
+  margin-top: 2px;
+}
+.coast-drive .drive-summary .coast-sheet-row {
+  min-height: 54px;
+  justify-content: start;
+  padding: 0;
+  color: var(--coast-focus);
+  font-weight: 610;
+}
+.drive-summary dd,
+.drive-connected {
+  overflow-wrap: anywhere;
 }

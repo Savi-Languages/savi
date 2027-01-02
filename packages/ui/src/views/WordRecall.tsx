@@ -7,6 +7,7 @@ import DictionarySheet from "./DictionarySheet";
 
 export default function WordRecall({
   word,
+  status,
   percent,
   lang,
   play,
@@ -15,6 +16,7 @@ export default function WordRecall({
   last,
   children,
 }: {
+  status: string;
   word: WordListRow;
   percent: number;
   lang: string;
@@ -26,6 +28,7 @@ export default function WordRecall({
 }) {
   const [data, setData] = useState<DictResponse | null>();
   const [expanded, setExpanded] = useState(false);
+  const [estimates, showEstimates] = useState(false);
   const [retry, refresh] = useState(0);
   useEffect(() => {
     let active = true;
@@ -52,43 +55,66 @@ export default function WordRecall({
           <button
             className="progress-toggle"
             aria-label="Dictionary meanings"
+            disabled={!entry}
             aria-expanded={expanded}
             onClick={() => setExpanded(!expanded)}
           >
             <Icon name="book" size={20} />
           </button>
         </div>
-        <div className="recall-word">
-          <strong lang={lang}>{word.lemma}</strong>
-          {reading !== word.lemma && <span>{reading}</span>}
-          <button
-            className="progress-toggle"
-            aria-label="Play word"
-            onClick={() => play(reading || word.lemma)}
-          >
-            <Icon name="volume" size={20} />
-          </button>
+        <div className="recall-hero">
+          <div className="recall-word">
+            <div>
+              <small>{status}</small>
+              <strong lang={lang} data-long={word.lemma.length > 5}>
+                {word.lemma}
+              </strong>
+              {reading && reading !== word.lemma && (
+                <span lang={lang}>{reading}</span>
+              )}
+            </div>
+            <button
+              className="progress-toggle"
+              aria-label="Play word"
+              onClick={() => play(reading || word.lemma)}
+            >
+              <Icon name="volume" size={20} />
+            </button>
+          </div>
+          {data === null ? (
+            <button
+              className="progress-link"
+              onClick={() => refresh(retry + 1)}
+            >
+              Retry dictionary
+            </button>
+          ) : !data ? (
+            <p role="status">Loading definition…</p>
+          ) : !entry ? (
+            <p>No dictionary entry available.</p>
+          ) : (
+            <p>{entry.senses[0]?.glosses.join(", ")}</p>
+          )}
         </div>
-        {data === null ? (
-          <button className="progress-link" onClick={() => refresh(retry + 1)}>
-            Retry dictionary
-          </button>
-        ) : !data ? (
-          <p role="status">Loading definition…</p>
-        ) : !entry ? (
-          <p>No dictionary entry available.</p>
-        ) : (
-          <p>{entry.senses[0]?.glosses.join(", ")}</p>
-        )}
-        <div className="progress-card">
-          <div className="progress-heading">
-            <strong>Estimated recall</strong>
-            <b>{percent}%</b>
+        <div className="recall-score">
+          <svg viewBox="0 0 48 48" width="74" height="74" aria-hidden="true">
+            <circle cx="24" cy="24" r="21" />
+            {percent > 0 && (
+              <circle
+                cx="24"
+                cy="24"
+                r="21"
+                pathLength="100"
+                strokeDasharray={percent + " 100"}
+                transform="rotate(-90 24 24)"
+              />
+            )}
+          </svg>
+          <b>{percent}%</b>
+          <div>
+            <h2>Estimated recall</h2>
+            <p>Recall falls over time and rises after another encounter.</p>
           </div>
-          <div className="progress-meter">
-            <i style={{ width: percent + "%" }} />
-          </div>
-          <p>Recall falls over time and rises after another encounter.</p>
         </div>
         <div className="progress-gain">
           Encounters
@@ -103,34 +129,53 @@ export default function WordRecall({
         <div className="progress-gain">
           Next review<b className="recall-date">{due}</b>
         </div>
-        {word.stability !== null && (
-          <div className="recall-metric">
-            <Icon name="clock" size={20} />
-            <strong>
-              Stability · {Number(word.stability.toFixed(1))} days
-            </strong>
-            <p>Estimated time until recall falls to 90%.</p>
-          </div>
+        {(children ||
+          word.stability !== null ||
+          word.difficulty !== null ||
+          word.urgency !== null) && (
+          <button className="recall-more" onClick={() => showEstimates(true)}>
+            Learning estimates
+            <Icon name="forward" size={18} />
+          </button>
         )}
-        {word.urgency !== null && (
-          <div className="recall-metric">
-            <Icon name="waveform" size={20} />
-            <strong>Urgency · {word.urgency.toFixed(2)}</strong>
-            <p>The relative benefit of reviewing this word now.</p>
-          </div>
-        )}
-        {word.difficulty !== null && (
-          <div className="recall-metric">
-            <Icon name="cards" size={20} />
-            <strong>Difficulty · {word.difficulty.toFixed(1)} / 10</strong>
-            <p>How hard this word has been to remember.</p>
-          </div>
-        )}
-        <details>
-          <summary>Learning estimates and history</summary>
-          {children}
-        </details>
       </section>
+      {estimates && (
+        <ReadingDialog
+          title="Learning estimates"
+          sheet
+          onClose={() => showEstimates(false)}
+        >
+          <section className="coast-progress recall-estimates">
+            {children}
+            {word.stability !== null && (
+              <div className="recall-metric">
+                <Icon name="clock" size={20} />
+                <strong>
+                  Stability · {Number(word.stability.toFixed(1))} days
+                </strong>
+                <p>
+                  Estimated time until recall falls to 90%. Soak counts a word
+                  as known at 21 days.
+                </p>
+              </div>
+            )}
+            {word.urgency !== null && (
+              <div className="recall-metric">
+                <Icon name="waveform" size={20} />
+                <strong>Urgency · {word.urgency.toFixed(2)}</strong>
+                <p>Higher urgency puts a word earlier in your review queue.</p>
+              </div>
+            )}
+            {word.difficulty !== null && (
+              <div className="recall-metric">
+                <Icon name="cards" size={20} />
+                <strong>Difficulty · {word.difficulty.toFixed(1)} / 10</strong>
+                <p>How hard this word has been to remember.</p>
+              </div>
+            )}
+          </section>
+        </ReadingDialog>
+      )}
       {expanded && data && entry && (
         <DictionarySheet
           data={data}

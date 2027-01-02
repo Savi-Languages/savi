@@ -1,9 +1,10 @@
+import CoastInlet from "./CoastInlet";
+import LoadingLabel from "./LoadingLabel";
 import { TitleAndDescription } from "./TitleAndDescription";
 import { usePageSnapshot } from "../lib/usePageSnapshot";
 import ShowArtwork from "./ShowArtwork";
 import BookCover from "./BookCover";
 import { useEffect, useState } from "react";
-import { Glyph } from "../coast/studio/Glyph";
 import { episodeCache } from "../lib/instances";
 import { loadReadingCatalog } from "../lib/episodeReadingLibrary";
 import {
@@ -14,7 +15,7 @@ import { driveLibraryEpisode, type LibraryEpisode } from "../lib/driveLibrary";
 import { nativeEpisodeDownloads } from "../lib/episodeDownloads";
 import { bumpLibrary, useLibraryRevision } from "../lib/libraryRevision";
 import type { ReadingSummary } from "../lib/reading";
-import { goBack, navigate } from "../lib/navigation";
+import { goBack, navigate, sharedPageOrigin } from "../lib/navigation";
 import { cleanTitle, displayTitle } from "../lib/episodeDisplay";
 import { matchesLanguage } from "../lib/languageTag";
 import { useAppLang } from "../lib/appLang";
@@ -146,28 +147,30 @@ export default function Downloads({
       lock("");
     }
   }
+  const back = sharedPageOrigin()?.label ?? "Library";
   const pending =
     (loading && !list) ||
     (!list && !error) ||
     (books.some((b) => !b.source) && local === "checking");
   return (
     <section className="download-page" aria-label="Downloads">
-      <button aria-label="Back to library" onClick={goBack}>
-        <Icon name="back" />
+      <button aria-label={"Back to " + back} onClick={goBack}>
+        <Icon name="back" size={18} />
+        {back}
       </button>
       <h1>Downloads</h1>
-      <div className="download-info">
+      <div className="download-info inlet-panel" role="status">
+        <CoastInlet subject="cloud" />
+        <span>On this device</span>
         <strong>
-          {pending
-            ? "Checking downloads…"
-            : count === 1
-              ? "1 local copy"
-              : count + " local copies"}
+          {pending ? (
+            <LoadingLabel>Checking downloads…</LoadingLabel>
+          ) : count === 1 ? (
+            "1 local copy"
+          ) : (
+            count + " local copies"
+          )}
         </strong>
-        <span>Audio</span>
-        <p>
-          Removing a download keeps saved passages and the original recording.
-        </p>
       </div>
       {list?.warnings.map((w) => (
         <p key={w} role="status">
@@ -191,7 +194,7 @@ export default function Downloads({
               onClick={item.open}
               disabled={!!busy}
             >
-              <span data-coast-art="">
+              <span className="download-cover" data-coast-art="">
                 {item.ep ? (
                   <ShowArtwork
                     coast
@@ -215,7 +218,7 @@ export default function Downloads({
                         : "No local audio"
                 }
               />
-              <Glyph name="Step" />
+              <Icon name="forward" size={17} />
             </button>
             {canSave && (!item.copy || item.update) && (
               <button disabled={!!busy} onClick={() => void change(item)}>
@@ -232,11 +235,7 @@ export default function Downloads({
                 disabled={!!busy}
                 onClick={() => select(item)}
               >
-                <Glyph name="Download" />
-                <span>
-                  Remove download<small>Keep the library copy</small>
-                </span>
-                <Glyph name="Step" />
+                Remove download
               </button>
             )}
           </article>
@@ -262,7 +261,7 @@ export default function Downloads({
         >
           <p>
             Remove the local copy of {selected.title}? The original recording
-            stays in your library.
+            and your saved passages stay in your library.
           </p>
           <button onClick={() => select(undefined)}>Cancel</button>
         </ReadingDialog>

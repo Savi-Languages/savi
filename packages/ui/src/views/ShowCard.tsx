@@ -32,7 +32,7 @@ export default function ShowCard({
       <span className={studio ? "showText" : "show-caption"}>
         <strong>{lang ? <span lang={lang}>{title}</span> : title}</strong>
         {!studio && " "}
-        {description !== undefined && <small>{description}</small>}
+        {description && <small>{description}</small>}
         {progress && <small className="seriesPlace">{progress}</small>}
       </span>
       {studio ? (

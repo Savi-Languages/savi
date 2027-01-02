@@ -98,52 +98,6 @@ d='m4 6 4 4 4-4' fill='none' stroke='%2399a1ad' stroke-width='1.5'/%3E\
   gap: 0.55em;
 }
 
-.coast-wave {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.12em;
-  height: 1.5em;
-  color: var(--coast-focus);
-}
-button .coast-wave {
-  color: currentColor;
-}
-.coast-wave i {
-  display: block;
-  background: currentColor;
-  width: 0.18em;
-  height: 0.52em;
-  border-radius: 1em;
-}
-.coast-wave i:nth-child(2),
-.coast-wave i:nth-child(4) {
-  height: 1em;
-  animation-delay: -0.35s;
-}
-.coast-wave i:nth-child(3) {
-  height: 1.4em;
-  animation-delay: -0.2s;
-}
-.coast-wave i:nth-child(4) {
-  animation-delay: -0.05s;
-}
-.coast-wave i:nth-child(5) {
-  animation-delay: 0.1s;
-}
-@media (prefers-reduced-motion: no-preference) {
-  .coast-wave i {
-    animation: coast-sound 950ms ease-in-out infinite alternate;
-  }
-}
-@keyframes coast-sound {
-  from {
-    transform: scaleY(0.42);
-  }
-  to {
-    transform: scaleY(1);
-  }
-}
 .reading-loading.coast-opening {
   min-height: 80dvh;
   display: grid;
@@ -163,7 +117,7 @@ button .coast-wave {
   font-weight: 600;
 }
 .coast-opening .coast-wave {
-  font-size: 2.35rem;
+  width: clamp(64px, 12dvh, 96px);
 }
 .coast-opening > button:first-child {
   order: 2;

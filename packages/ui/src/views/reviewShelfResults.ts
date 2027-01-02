@@ -1,3 +1,5 @@
+import { episodeSearch } from "./review/episodeCaption";
+import { librarySearchKey } from "../lib/librarySearch";
 import { displayTitle, showOf } from "../lib/episodeDisplay";
 import { reviewEpisodeIdentity } from "../lib/reviewEpisodeShelf";
 import type { LibraryEpisode } from "../lib/driveLibrary";
@@ -29,10 +31,17 @@ export function reviewShelfResults({
       responses.flatMap((p) => p.shows ?? p.episodes.map((e) => e.show)),
     ),
   ];
+  const numbered = show ? episodeSearch(query) : undefined;
   const merged = new Map<string, ShelfEpisode>();
   for (const p of responses)
     for (const row of p.episodes)
-      if (row.show === show) merged.set(row.key, row);
+      if (
+        row.show === show &&
+        (!numbered || numbered.matches(show, row.title))
+      ) {
+        merged.set(row.key, row);
+      }
+  const needle = librarySearchKey(query);
   const sources = new Map<string, LibraryEpisode>();
   const covers = new Map<string, LibraryEpisode>();
   const countsByShow = new Map<string, number>();
@@ -55,7 +64,12 @@ export function reviewShelfResults({
         episodeId: ep.id,
         episodeTitle: displayTitle(ep),
       });
-      if (!title.toLocaleLowerCase().includes(query.toLocaleLowerCase()))
+      if (
+        numbered
+          ? !numbered.matches(name, title)
+          : !librarySearchKey(title).includes(needle) &&
+            !librarySearchKey(ep.title).includes(needle)
+      )
         continue;
       sources.set(key, ep);
       if (!merged.has(key))

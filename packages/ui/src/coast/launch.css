@@ -1,0 +1,42 @@
+/* The root is replaced by React as soon as the app is ready. */
+@import "./brand.css";
+.soak-launch {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  justify-items: center;
+  align-content: start;
+  padding-top: 38dvh;
+  gap: 5dvh;
+  background: var(--coast-canvas, Canvas);
+  color-scheme: dark;
+}
+.soak-launch::before {
+  content: "";
+  width: min(50vw, 25dvh, 260px);
+  aspect-ratio: 387 / 128;
+  background-image: url("../../../shared/brand/dark/signature.svg");
+  background-position: center;
+  background-size: contain;
+  background-repeat: no-repeat;
+}
+.soak-launch .coast-wave {
+  width: clamp(36px, 7dvh, 72px);
+}
+[data-coast="light"] .soak-launch {
+  color-scheme: light;
+}
+[data-coast="light"] .soak-launch::before {
+  background-image: url("../../../shared/brand/light/signature.svg");
+}
+@media (max-aspect-ratio: 3/4) {
+  .soak-launch {
+    background-image: url("../../../shared/brand/dark/landscape.svg");
+    background-position: center bottom;
+    background-size: cover;
+    background-repeat: no-repeat;
+  }
+  [data-coast="light"] .soak-launch {
+    background-image: url("../../../shared/brand/light/landscape.svg");
+  }
+}

@@ -95,6 +95,7 @@ export function ReaderSettingsDialog({
   );
   return (
     <ReadingDialog
+      surface="preferences"
       title="Reader settings"
       heading="Text and reading aids"
       onClose={close}

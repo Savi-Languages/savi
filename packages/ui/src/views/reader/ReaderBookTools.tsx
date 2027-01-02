@@ -100,24 +100,26 @@ export function ReaderBookTools({
     <>
       {options && (
         <ReadingDialog
+          surface="tools"
           title="Book options"
           heading="Reading tools"
           onClose={() => closeOptions()}
         >
-          <div className="coast-tools">
-            <ToolRow
-              title="Text and reading aids"
-              label="Reader settings"
-              icon="sliders"
-              select={openSettings}
-            />
-            <ToolRow
-              title="Find in book"
-              detail="Find a passage"
-              label="Book contents"
-              icon="search"
-              select={openContents}
-            />
+          <div className="coast-tools reader-menu">
+            <div className="reader-shortcuts">
+              <ToolRow
+                title="Text and reading aids"
+                label="Reader settings"
+                icon="sliders"
+                select={openSettings}
+              />
+              <ToolRow
+                title="Find in book"
+                label="Book contents"
+                icon="search"
+                select={openContents}
+              />
+            </div>
             <ToolRow
               title="Study this sentence"
               icon="globe"
@@ -183,6 +185,7 @@ export function ReaderBookTools({
       )}
       {tool && tool !== "Export a reading" && (
         <ReadingDialog
+          surface="tools"
           title={tool === "Export text" ? "Save or share" : tool}
           footer={
             tool === "Reading progress" ? (

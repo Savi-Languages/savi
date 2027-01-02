@@ -1,6 +1,7 @@
-import { useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { navigate } from "../lib/navigation";
 import type { Bucket, DistributionResponse } from "../lib/types";
+import StatsScene from "./stats/StatsScene";
 import ReadingDialog from "./ReadingDialog";
 import "../coast/progress.css";
 
@@ -8,14 +9,25 @@ function browse(bucket?: Bucket) {
   navigate({ page: "stats", tab: "words", browse: true, bucket });
 }
 
-export function BrowseWords() {
+export function BrowseWords({ count }: { count?: number }) {
+  const summary = useId();
   return (
     <button
-      className="progress-link"
+      className={count === undefined ? "browse-fallback" : "stats-landscape"}
       aria-label="Browse all words"
+      aria-describedby={count === undefined ? undefined : summary}
       onClick={() => browse()}
     >
-      All words
+      {count !== undefined && (
+        <>
+          <StatsScene book />
+          <span id={summary} className="tracked-count">
+            {count === 1 ? "Word tracked" : "Words tracked"}
+            <strong data-long={count >= 100000}>{number(count)}</strong>
+          </span>
+        </>
+      )}
+      <span className="progress-link">All words</span>
     </button>
   );
 }
@@ -82,36 +94,39 @@ export default function WordProgress({
   });
   return (
     <>
-      <div className="progress-figure">
-        <strong>{number(summary.tracked)}</strong> words tracked
+      <div className="vocabulary-overview">
+        <section>
+          <BrowseWords count={summary.tracked} />
+          <Meter values={values} total={summary.tracked} />
+          <div>
+            {labels.map((name, i) => (
+              <button
+                key={name}
+                className="progress-row"
+                onClick={() => browse(buckets[i])}
+              >
+                <i />
+                {name}
+                <b>{number(values[i])}</b>
+              </button>
+            ))}
+          </div>
+        </section>
+        <section>
+          <div className="progress-heading">
+            <h2>Frequency coverage</h2>
+            <button className="progress-link" onClick={() => show(true)}>
+              Details
+            </button>
+          </div>
+          {total > 0 && (
+            <p>
+              You know {number(known)} of the {number(total)} most common words.
+            </p>
+          )}
+          {bandRows.slice(0, 3)}
+        </section>
       </div>
-      <Meter values={values} total={summary.tracked} />
-      <div>
-        {labels.map((name, i) => (
-          <button
-            key={name}
-            className="progress-row"
-            onClick={() => browse(buckets[i])}
-          >
-            <i />
-            {name}
-            <b>{number(values[i])}</b>
-          </button>
-        ))}
-      </div>
-      <div className="progress-heading">
-        <h2>Frequency coverage</h2>
-        <button className="progress-link" onClick={() => show(true)}>
-          Details
-        </button>
-      </div>
-      {total > 0 && (
-        <p>
-          How much of the {number(total)} most common words you know, based on
-          your ranked history.
-        </p>
-      )}
-      {bandRows}
       {open && (
         <ReadingDialog
           page

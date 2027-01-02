@@ -26,7 +26,7 @@ export default function DesktopPreview({ close }: { close: () => void }) {
               aria-pressed={show}
               onClick={() => menu(!show)}
             >
-              <Icon name="waveform" size={22} />
+              <span className="soak-symbol" aria-hidden="true" />
             </button>
           )}
           <Glyph name="Wifi" />

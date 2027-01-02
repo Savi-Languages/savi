@@ -1,3 +1,4 @@
+import { sentenceStart, sentenceWindow } from "@savi/shared/sentence-playback";
 import { resolveAudioUrl } from "../../lib/audioSource";
 import { daemonApi } from "../../lib/instances";
 import { playbackErrorName, wasInterrupted } from "../../lib/playbackHandoff";
@@ -29,11 +30,14 @@ export function playPlayerSentence(
   boundary: SubtitlePlaybackBoundary,
   startMs: number,
   endMs: number,
+  kind?: "word",
 ) {
   // Replay owns the grouped sentence boundary now. A delayed native clock
   // from before its seek must not trigger the earlier tap-to-define stop.
   boundary.clear(preview.audio);
-  return preview.play(startMs, endMs);
+  if (kind === "word") return preview.play(startMs, endMs);
+  const span = sentenceWindow(startMs, endMs, preview.audio.duration * 1000);
+  return preview.play(span.startMs, span.endMs);
 }
 
 interface PlayerTransportOptions {
@@ -328,7 +332,7 @@ export function usePlayerTransport({
 
   const playFromLine = useCallback(
     (line: SidecarLine) => {
-      seekToMs(line.startMs);
+      seekToMs(sentenceStart(line.startMs));
       if (preview) {
         if (!cancelPreview.current) playPreview();
         return;
@@ -340,7 +344,7 @@ export function usePlayerTransport({
   );
 
   const playSentencePreview = useCallback(
-    (line: SidecarLine) => {
+    (line: SidecarLine, kind?: "word") => {
       const audio = audioRef.current;
       if (!audio) return Promise.reject(Error("Audio is not ready yet."));
       let preview = sentencePreviewRef.current;
@@ -360,6 +364,7 @@ export function usePlayerTransport({
         subtitleBoundaryRef.current,
         line.startMs,
         line.endMs,
+        kind,
       ).catch((e: unknown) => {
         const detail =
           e instanceof Error ? `${e.name}: ${e.message}` : String(e);
