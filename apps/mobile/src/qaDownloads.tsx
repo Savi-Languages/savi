@@ -203,7 +203,15 @@ function App() {
   }
   async function prepare(interrupt = false) {
     player?.pause();
-    await downloads.remove(driveLibraryEpisode(ep));
+    // A QA upgrade can change the bundled transcript. Remove the revision
+    // actually saved on this device, keeping the normal stale-write check.
+    const previous = (await downloads.list()).find(
+      (item) =>
+        item.captureId === ep.captureId &&
+        item.audioFileId === ep.audioFileId &&
+        item.sidecarFileId === ep.sidecarFileId,
+    );
+    if (previous) await downloads.remove(driveLibraryEpisode(previous));
     connected = true;
     enabled = true;
     fail = interrupt;
