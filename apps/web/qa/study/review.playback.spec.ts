@@ -203,8 +203,8 @@ test(
     const stoppedAt = await audio.evaluate(
       (node) => (node as HTMLAudioElement).currentTime,
     );
-    expect(stoppedAt).toBeGreaterThanOrEqual(1.15);
-    expect(stoppedAt).toBeLessThanOrEqual(1.3);
+    // The sentence ends at 1.2 s. Preserve the 200 ms speech tail.
+    expect(stoppedAt).toBeCloseTo(1.4, 1);
 
     // The one-shot boundary must be cleared. Regular playback should continue
     // into the rest of the episode after the learner closes the definition.

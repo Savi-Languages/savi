@@ -65,6 +65,9 @@ it('binding defers an actual subtitle mousemove to the line-end hold and clears 
         expect(pause).not.toHaveBeenCalled();
         video.currentTime = 2;
         jest.advanceTimersByTime(100);
+        expect(pause).not.toHaveBeenCalled();
+        video.currentTime = 2.2;
+        jest.advanceTimersByTime(100);
         expect(pause).toHaveBeenCalledTimes(1);
         binding.pausedDueToHover = true;
         paused = false;

@@ -103,7 +103,7 @@ test("reader settings, replay controls, timer, and display persist", async ({
     timeout: 20_000,
   });
   expect(Number(await audio.getAttribute("data-replay-stopped"))).toBeCloseTo(
-    3,
+    3.2,
     1,
   );
   expect(await audio.evaluate((a: HTMLAudioElement) => a.paused)).toBe(true);

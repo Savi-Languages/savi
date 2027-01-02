@@ -1,6 +1,7 @@
 import type { RefObject } from "react";
 import type { WatchingEpisodeSet } from "./useWatchingReviewSession";
 import { frontAudioEnabled } from "../../lib/reviewCard";
+import { setPlaybackBoundary } from "../../lib/playbackBoundary";
 import { episodeSpeech } from "./episodeSpeech";
 import { hasReviewTiming } from "../../lib/spotifySource";
 import { speak, speechAvailable, stopSpeaking } from "../../lib/speech";
@@ -215,6 +216,7 @@ export function useWatchingReviewPlayback({
         "loadedmetadata",
         () => {
           if (!alive.current || generation !== playGeneration.current) return;
+          setPlaybackBoundary(audio, clip.endMs);
           audio.currentTime = clip.startMs / 1000;
           void audio.play().catch(() => {
             if (!active()) return;
