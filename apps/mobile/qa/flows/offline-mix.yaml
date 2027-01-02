@@ -1,0 +1,54 @@
+appId: com.savilanguages.mobile.qa
+---
+# Preserve locally, disconnect the simulated Drive and check the full queue.
+- stopApp
+- runFlow: drive-preservation.yaml
+- launchApp:
+    stopApp: true
+- tapOn: "downloads"
+- scrollUntilVisible:
+    element: "Offline mix"
+    direction: DOWN
+    centerElement: true
+- tapOn: "Offline mix"
+- tapOn: "10 min"
+- tapOn: "(Build|Replace) mix"
+- scrollUntilVisible:
+    element: ".*9:44 short of 10:00.*"
+    direction: DOWN
+    centerElement: true
+- scrollUntilVisible:
+    element: "Play mix"
+    direction: DOWN
+    centerElement: true
+- tapOn: "Play mix"
+- extendedWaitUntil:
+    visible: ".*2 of 2.*"
+    timeout: 25000
+- extendedWaitUntil:
+    visible: "0:0[1-6]"
+    timeout: 12000
+- tapOn: "Pause mix"
+- takeScreenshot: native-mix-second-cue
+- launchApp:
+    stopApp: true
+- tapOn: "downloads"
+- scrollUntilVisible:
+    element: "Offline mix"
+    direction: DOWN
+    centerElement: true
+- tapOn: "Offline mix"
+- scrollUntilVisible:
+    element: ".*2 of 2.*"
+    direction: DOWN
+    centerElement: true
+- assertVisible: "0:0[1-7]"
+- scrollUntilVisible:
+    element: "Play mix"
+    direction: DOWN
+    centerElement: true
+- tapOn: "Play mix"
+- extendedWaitUntil:
+    visible: "Mix complete"
+    timeout: 20000
+- takeScreenshot: native-mix-complete
