@@ -5,10 +5,15 @@ import { useEffect, useState } from "react";
 import { Filesystem } from "@capacitor/filesystem";
 import { api, daemonApi, drive } from "@savi/ui";
 import { configureEpisodeDownloads } from "@ui/lib/episodeDownloads";
+import { configureHostAudio } from "@ui/lib/audioSource";
+import { configurePlaybackElement } from "@ui/lib/playbackElement";
+import { readingAccountScope } from "@ui/lib/readingRepository";
+import OfflineMix from "@ui/views/OfflineMix";
 import { episodeByDriveFile, immersionLibrary } from "@ui/lib/immersion";
 import {
   driveLibraryEpisode,
   type DriveEpisode,
+  type LibraryEpisode,
   configureLibraryCache,
 } from "../../../packages/ui/src/lib/driveLibrary";
 import { loadAudioSync } from "../../../packages/ui/src/lib/audioSyncSettings";
@@ -147,6 +152,8 @@ const downloads = createMobileDownloads(async (id, path, check) => {
   }
 });
 configureEpisodeDownloads(downloads);
+configureHostAudio({ audio: mobileAudio, sidecar: mobileSidecar });
+configurePlaybackElement(nativeAudio);
 configureLibraryCache(libraryCache);
 setAppLang("en");
 await loadAudioSync(api);
@@ -171,6 +178,7 @@ function TransferStatus() {
   );
 }
 function App() {
+  const [mix, setMix] = useState<LibraryEpisode[]>();
   const [status, setStatus] = useState("Ready"),
     [player, setPlayer] = useState<HTMLAudioElement | null>(null),
     [position, setPosition] = useState(""),
@@ -329,6 +337,31 @@ function App() {
       >
         Verify saved files
       </button>
+      <button
+        onClick={() =>
+          void run(async () => {
+            player?.pause();
+            const saved = await downloads.list();
+            setMix(
+              saved.map((item) => ({
+                ...driveLibraryEpisode(item),
+                playback: "saved" as const,
+              })),
+            );
+            return "Using downloaded recordings only";
+          })
+        }
+      >
+        Offline mix
+      </button>
+      {mix && (
+        <OfflineMix
+          episodes={mix}
+          owner={readingAccountScope()}
+          lang="en"
+          close={() => setMix(undefined)}
+        />
+      )}
       <button onClick={() => location.reload()}>Restart QA page</button>
       <p role="status">{status}</p>
       <TransferStatus />
