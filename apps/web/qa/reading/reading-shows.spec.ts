@@ -169,9 +169,13 @@ test("show → episode → resume preview → next episode", async ({ page }) =>
   const resume = page.getByRole("region", { name: "Continue reading" });
   const group = showGroup(page);
   await expect(group).toHaveAttribute("aria-expanded", "false");
-  await expect(resume.getByRole("button", { name: /^S01E01/ })).toHaveCount(0);
+  await expect(
+    resume.getByRole("button", { name: /^Episode 1\b/ }),
+  ).toHaveCount(0);
   await group.click();
-  await expect(resume.getByRole("button", { name: /^S01E01/ })).toBeVisible();
+  await expect(
+    resume.getByRole("button", { name: /^Episode 1\b/ }),
+  ).toBeVisible();
   await expect(resume).not.toContainText("第25節");
   await page.getByRole("button", { name: "Book display" }).click();
   await page.getByRole("switch", { name: "Show details" }).click();
@@ -179,7 +183,7 @@ test("show → episode → resume preview → next episode", async ({ page }) =>
   await expect(resume).toContainText("第25節");
   await page.goto("/qa/reading.html?shows");
   await group.click();
-  await resume.getByRole("button", { name: /^S01E01/ }).click();
+  await resume.getByRole("button", { name: /^Episode 1\b/ }).click();
   await expect(
     page.getByRole("button", { name: "Open passage 25", exact: true }),
   ).toBeVisible();
@@ -222,7 +226,7 @@ test(
     await showGroup(page).click();
     await page
       .getByRole("region", { name: "Continue reading" })
-      .getByRole("button", { name: /^S01E01/ })
+      .getByRole("button", { name: /^Episode 1\b/ })
       .click();
     await expect(page.getByRole("heading", { name: heading })).toBeVisible();
   },
@@ -253,7 +257,7 @@ test(
     await showGroup(page).click();
     await page
       .getByRole("region", { name: "Continue reading" })
-      .getByRole("button", { name: /^S01E01/ })
+      .getByRole("button", { name: /^Episode 1\b/ })
       .click();
     await expect(page.getByRole("heading", { name: heading })).toBeVisible();
     await page.getByRole("button", { name: "Play", exact: true }).click();
@@ -280,7 +284,7 @@ test("resume previews include a show opened in another language", async ({
   await showGroup(page).click();
   await expect(
     page.getByRole("region", { name: "Continue reading" }),
-  ).toContainText("S01E01");
+  ).toContainText("Episode 1");
   await search.fill("　Ｓｏａｋ　");
   await expect(
     page.getByRole("button", { name: /雨上がりの散歩/ }),
@@ -338,7 +342,7 @@ test(
     await showGroup(page).click();
     await page
       .getByRole("region", { name: "Continue reading" })
-      .getByRole("button", { name: /^S01E01/ })
+      .getByRole("button", { name: /^Episode 1\b/ })
       .click();
     await page.getByRole("button", { name: "Play", exact: true }).click();
     await expect

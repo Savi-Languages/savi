@@ -265,6 +265,40 @@
   .reading-reader .book-listen > :is(button, .coast-listen-copy) {
     margin-top: 0;
   }
+  @container (min-width: 560px) {
+    .reading-reader .book-listen {
+      grid-template-columns: 19% minmax(0, 1fr);
+      align-content: safe center;
+      gap: 4px 16px;
+      padding-block: 4px;
+    }
+    .reading-reader .record-caption {
+      display: flex;
+      align-items: baseline;
+      flex-wrap: wrap;
+      justify-content: center;
+      column-gap: 12px;
+    }
+    .reading-reader .record-caption p {
+      margin-top: 0;
+    }
+    .reading-reader .book-listen > .coast-listen-copy {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: center;
+      padding: 6px 10px;
+      column-gap: 8px;
+    }
+    .reading-reader .coast-listen-copy > p:first-child:not([data-size]) {
+      font-size: 20px;
+      line-height: 1.55;
+    }
+    .reading-reader .coast-listen-copy > .listen-study {
+      grid-area: 1 / 2;
+      margin: 0;
+      padding: 0 6px;
+    }
+  }
   .reading-reader[data-mode="listen"] .reader-transport {
     grid-template-columns: 48px 54px 54px 48px;
     row-gap: 0;

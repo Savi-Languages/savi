@@ -64,8 +64,9 @@ export function QuestionPanel({
   } = conversation;
   const thread = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    const field = composer.current?.querySelector("textarea");
-    if (!field) return;
+    const form = composer.current;
+    const field = form?.querySelector("textarea");
+    if (!form || !field) return;
     const resize = () => {
       const top = field.scrollTop;
       field.style.height = "auto";
@@ -74,14 +75,20 @@ export function QuestionPanel({
     };
     resize();
     if (typeof ResizeObserver === "undefined") return;
-    let width = field.clientWidth;
+    let width = form.clientWidth;
+    let frame = 0;
     const observer = new ResizeObserver(() => {
-      if (field.clientWidth === width) return;
-      width = field.clientWidth;
-      resize();
+      if (form.clientWidth === width) return;
+      width = form.clientWidth;
+      // Resizing the field can change its form's height in the same pass.
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(resize);
     });
-    observer.observe(field);
-    return () => observer.disconnect();
+    observer.observe(form);
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+    };
   }, [question, open]);
   useEffect(() => {
     if (!open) return;

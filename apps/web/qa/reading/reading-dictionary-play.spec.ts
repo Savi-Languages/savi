@@ -49,5 +49,5 @@ test("the dictionary sentence card plays its original sentence audio", async ({
         .locator("audio")
         .evaluate((audio: HTMLAudioElement) => audio.currentTime),
     )
-    .toBeCloseTo(3, 1);
+    .toBeCloseTo(3.2, 1);
 });

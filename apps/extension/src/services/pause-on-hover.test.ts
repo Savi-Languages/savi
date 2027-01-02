@@ -69,9 +69,12 @@ describe('shouldPauseForAsbplayerHover', () => {
 
             video.currentTime = 2;
             jest.advanceTimersByTime(100);
+            expect(pause).not.toHaveBeenCalled();
+            video.currentTime = 2.2;
+            jest.advanceTimersByTime(100);
             expect(pause).toHaveBeenCalledTimes(1);
             expect(video.paused).toBe(true);
-            video.currentTime = 2;
+            video.currentTime = 2.2;
             jest.advanceTimersByTime(100);
             expect(pause).toHaveBeenCalledTimes(1);
         } finally {

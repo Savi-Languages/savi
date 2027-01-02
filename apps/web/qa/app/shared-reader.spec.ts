@@ -41,17 +41,16 @@ for (const theme of ["light", "dark"] as const) {
         const caption = root.locator(".book-listen > .coast-listen-copy");
         const word = caption.getByRole("button", { name: "弁護士" });
         await expect(word).toBeVisible();
+        await expect(
+          caption.getByRole("button", { name: "Study sentence" }),
+        ).toBeInViewport({ ratio: 0.99 });
         await expect(caption).toBeInViewport({ ratio: 0.99 });
         await expect(root.locator(".record-play")).toBeInViewport({
           ratio: 0.99,
         });
       }
       await page.screenshot({ path: info.outputPath(route + "-listen.png") });
-      if (route === "episode") {
-        await root.locator(".book-listen > button").click();
-      } else {
-        await tab("Read").click();
-      }
+      await tab("Read").click();
       await expect(tab("Read")).toHaveAttribute("aria-pressed", "true");
       await expect(play).toBeVisible();
       expect(await audio!.evaluate((node) => node.isConnected)).toBe(true);

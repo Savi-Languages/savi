@@ -58,10 +58,11 @@
 }
 .review-harbor {
   position: absolute;
-  right: -7px;
+  right: 0;
   bottom: 0;
   height: 96%;
   width: auto;
+  max-width: 100%;
   pointer-events: none;
   z-index: -1;
   color: var(--coast-ink);
@@ -211,7 +212,6 @@
 }
 @media (max-width: 369px) {
   .review-harbor {
-    right: -12px;
     height: 90%;
   }
   .review-banner button {

@@ -76,7 +76,7 @@ test(
         time: el.currentTime,
       }));
     expect(stopped.paused).toBe(true);
-    expect(stopped.time).toBeCloseTo(3, 1);
+    expect(stopped.time).toBeCloseTo(3.2, 1);
     await page
       .getByRole("button", { name: "Continue to next sentence", exact: true })
       .click();
@@ -90,7 +90,7 @@ test(
             ),
         { timeout: 8000 },
       )
-      .toBeCloseTo(7, 1);
+      .toBeCloseTo(7.2, 1);
     await page
       .getByRole("button", { name: "Open passage 2", exact: true })
       .click();

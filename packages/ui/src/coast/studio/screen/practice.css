@@ -65,6 +65,25 @@
 .liveStats .activity-summary .link {
   min-height: var(--coast-control);
 }
+@media (orientation: landscape) and (max-height: 500px) {
+  @container viewport (min-width: 620px) and (max-width: 879px) {
+    #device:not(.framed) .liveStats:has(.streakCard + .timeGraph) {
+      display: grid;
+      align-items: start;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
+      gap: 16px 24px;
+    }
+    .liveStats:has(.streakCard + .timeGraph) :is(.pagehead, .statsTabs) {
+      margin-bottom: 0;
+    }
+    .liveStats .statsTabs {
+      width: 100%;
+    }
+    .liveStats .streakCard + .timeGraph {
+      margin-top: 0;
+    }
+  }
+}
 @container viewport (min-width: 880px) {
   .liveStats .timeGraph .bars {
     height: 228px;
