@@ -11,6 +11,29 @@ async function openInbox(page: Page, article = false) {
   await page.getByRole("button", { name: /Immersion inbox/ }).click();
 }
 
+test("article QA uses a local sample without a network transport", async ({
+  page,
+}) => {
+  const external: string[] = [];
+  await page.route(/^https?:/, (route) => {
+    const url = new URL(route.request().url());
+    if (url.hostname === "127.0.0.1") return route.continue();
+    external.push(url.origin);
+    return route.abort();
+  });
+  await openInbox(page, true);
+  await page.getByRole("button", { name: "Read a public article" }).click();
+  await page
+    .getByLabel("Public article URL")
+    .fill("https://ja.wikipedia.org/wiki/紙の月");
+  await page.getByRole("button", { name: "Allow once and read" }).click();
+  await expect(page.getByLabel(/Select a passage/)).toHaveValue(
+    "月が昇った。風が吹いた。",
+  );
+  await page.getByRole("button", { name: "Turn off and close" }).click();
+  expect(external).toEqual([]);
+});
+
 test("article opt-in keeps a selection and its source local", async ({
   page,
   context,
@@ -53,6 +76,12 @@ test("article opt-in keeps a selection and its source local", async ({
     return route.fulfill({
       headers: cors,
       json: { query: { pages: [{ pageid: 11, ns: 0, title, extract }] } },
+    });
+  });
+  // Exercise browser credential and redirect handling inside the route above.
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "qaArticleRequest", {
+      value: window.fetch.bind(window),
     });
   });
   const button = (name: string) =>

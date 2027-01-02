@@ -32,8 +32,29 @@ import { serveReadingRecords } from "./serveReadingRecords";
 import { serveReadingAssistance } from "./serveReadingAssistance";
 import { serveReadingReview } from "./serveReadingReview";
 const fixture = createReadingQaFixture();
-if (new URLSearchParams(location.search).has("article"))
-  configureArticleReader(window.fetch.bind(window));
+if (new URLSearchParams(location.search).has("article")) {
+  // Native QA also imports this page. Never fall back to a host's live fetch.
+  // Only the browser test with request interception installs the transport.
+  const { qaArticleRequest } = window as Window & {
+    qaArticleRequest?: typeof fetch;
+  };
+  configureArticleReader(
+    qaArticleRequest ??
+      (async () =>
+        Response.json({
+          query: {
+            pages: [
+              {
+                pageid: 11,
+                ns: 0,
+                title: "紙の月",
+                extract: "月が昇った。風が吹いた。",
+              },
+            ],
+          },
+        })),
+  );
+}
 if (new URLSearchParams(location.search).has("youtube"))
   configureYouTubePreview(true);
 const {
