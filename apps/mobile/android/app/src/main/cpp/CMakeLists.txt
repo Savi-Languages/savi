@@ -17,3 +17,6 @@ foreach(engine_target whisper ggml ggml-base ggml-cpu)
 endforeach()
 add_library(savi_transcription SHARED transcription.cpp)
 target_link_libraries(savi_transcription whisper log android)
+# Attach the cancellation callback to scheduled CPU graphs in the pinned
+# static whisper.cpp build without editing the shared vendor checkout.
+target_link_options(savi_transcription PRIVATE "LINKER:--wrap=ggml_backend_sched_graph_compute")

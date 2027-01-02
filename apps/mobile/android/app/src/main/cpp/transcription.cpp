@@ -1,5 +1,6 @@
 #include <jni.h>
 #include <whisper.h>
+#include <ggml-cpu.h>
 #include <atomic>
 #include <fstream>
 #include <vector>
@@ -9,6 +10,25 @@
 #include <algorithm>
 
 static std::atomic<bool> cancelled{false};
+static bool shouldAbort(void*) { return cancelled.load(); }
+
+// whisper.cpp 1.7.6 checks the public callback after encoding, but its
+// scheduler doesn't forward it to the CPU backend. One encoder pass takes
+// over a minute on some phones. Stop between graph nodes instead.
+extern "C" enum ggml_status __real_ggml_backend_sched_graph_compute(
+    ggml_backend_sched_t sched, ggml_cgraph* graph);
+extern "C" enum ggml_status __wrap_ggml_backend_sched_graph_compute(
+    ggml_backend_sched_t sched, ggml_cgraph* graph) {
+  if (cancelled.load()) return GGML_STATUS_ABORTED;
+  for (int i = 0; i < ggml_backend_sched_get_n_backends(sched); ++i) {
+    auto backend = ggml_backend_sched_get_backend(sched, i);
+    if (ggml_backend_is_cpu(backend)) {
+      ggml_backend_cpu_set_abort_callback(backend, shouldAbort, nullptr);
+    }
+  }
+  return __real_ggml_backend_sched_graph_compute(sched, graph);
+}
+
 static std::string text(JNIEnv* env, jstring value) {
   const char* raw=env->GetStringUTFChars(value,nullptr);
   std::string result(raw);env->ReleaseStringUTFChars(value,raw);return result;
@@ -52,11 +72,12 @@ extern "C" JNIEXPORT jbyteArray JNICALL Java_com_savilanguages_mobile_WhisperNat
     auto options=whisper_context_default_params();options.use_gpu=false;
     context=whisper_init_from_file_with_params(text(env,model).c_str(),options);
     if(!context)throw std::runtime_error("Speech model could not load");
+    if(cancelled)throw std::runtime_error("Transcription cancelled");
     auto params=whisper_full_default_params(WHISPER_SAMPLING_GREEDY);
     const auto lang=text(env,language);if(whisper_lang_id(lang.c_str())<0)throw std::runtime_error("Unsupported speech language");params.language=lang.c_str();params.n_threads=2;
     params.translate=false;params.no_context=true;params.print_realtime=false;params.print_progress=false;
     params.print_timestamps=false;params.print_special=false;
-    params.abort_callback=[](void*){return cancelled.load();};
+    params.abort_callback=shouldAbort;
     const int status=whisper_full(context,params,samples.data(),static_cast<int>(samples.size()));
     if(cancelled)throw std::runtime_error("Transcription cancelled");
     if(status!=0)throw std::runtime_error("Local transcription failed");
