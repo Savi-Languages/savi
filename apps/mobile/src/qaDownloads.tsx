@@ -14,7 +14,7 @@ import {
 import { loadAudioSync } from "../../../packages/ui/src/lib/audioSyncSettings";
 import { setAppLang } from "../../../packages/ui/src/lib/appLang";
 import { useShowLibrary } from "../../../packages/ui/src/lib/showLibrary";
-import { bumpLibrary } from "../../../packages/ui/src/lib/libraryRevision";
+import { bumpLibrary, useLibraryRevision } from "@ui/lib/libraryRevision";
 import DriveSyncSection from "../../../packages/ui/src/views/DriveSyncSection";
 import EpisodeList from "../../../packages/ui/src/views/EpisodeList";
 import {
@@ -157,6 +157,16 @@ function LibraryStatus() {
       {loading
         ? "Library loading"
         : `Library: ${shows.length} recording${shows.length === 1 ? "" : "s"}`}
+    </p>
+  );
+}
+function TransferStatus() {
+  // Disconnect finishes in the Drive panel, outside the fixture's run().
+  useLibraryRevision();
+  return (
+    <p>
+      {`Fixture transfers: ${transfers}; disconnects: ${disconnects}; `}
+      connected: {String(connected)}
     </p>
   );
 }
@@ -321,10 +331,7 @@ function App() {
       </button>
       <button onClick={() => location.reload()}>Restart QA page</button>
       <p role="status">{status}</p>
-      <p>
-        {`Fixture transfers: ${transfers}; disconnects: ${disconnects}; `}
-        connected: {String(connected)}
-      </p>
+      <TransferStatus />
       <DriveSyncSection
         key={tick}
         openExternal={() => {

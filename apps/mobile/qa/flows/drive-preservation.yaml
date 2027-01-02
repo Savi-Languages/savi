@@ -41,6 +41,10 @@ appId: com.savilanguages.mobile.qa
     visible: ".*Saved 1 recording.*"
     timeout: 30000
 - scrollUntilVisible:
+    element: ".*disconnects: 1; connected: false.*"
+    direction: UP
+    centerElement: true
+- scrollUntilVisible:
     element: "Verify saved files"
     direction: UP
     centerElement: true
@@ -59,12 +63,18 @@ appId: com.savilanguages.mobile.qa
       .*PASS: saved audio, transcript, recap, integrity, account
       isolation; connected false.*
     timeout: 30000
+# The title opens the reader. Use the queue action to exercise native audio.
 - scrollUntilVisible:
-    element: "(?s)^Original downloaded recording.*"
+    element: "Recording details for Original downloaded recording · English"
     direction: DOWN
     centerElement: true
 - takeScreenshot: drive-disconnected-library
-- tapOn: "(?s)^Original downloaded recording.*"
+- tapOn: "Recording details for Original downloaded recording · English"
+- scrollUntilVisible:
+    element: "Play queue from Original downloaded recording · English"
+    direction: DOWN
+    centerElement: true
+- tapOn: "Play queue from Original downloaded recording · English"
 - scrollUntilVisible:
     element: "Stop playback"
     direction: DOWN
