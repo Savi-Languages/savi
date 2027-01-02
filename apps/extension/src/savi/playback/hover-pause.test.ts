@@ -59,6 +59,18 @@ describe('hover holds the current subtitle after its playback tail', () => {
         document.body.innerHTML = '';
     });
 
+    test.each([4000, 4090])('hover stops at the following Japanese cue at %i ms', (start) => {
+        cues.push({ ...cue, start: 3990, end: 6000, track: 1 });
+        cues.push({ ...cue, text: '次の行', start, end: 5000 });
+        move(line);
+        advance((start - 1) / 1000);
+        expect(pause).not.toHaveBeenCalled();
+        advance(start / 1000);
+        expect(pause).toHaveBeenCalledTimes(1);
+        move(document.body);
+        expect(play).toHaveBeenCalledTimes(1);
+    });
+
     test('Japanese hover plays to the end, holds without further mouse movement, and resumes on leave', () => {
         move(line.querySelector('ruby')!);
         expect(pause).not.toHaveBeenCalled();

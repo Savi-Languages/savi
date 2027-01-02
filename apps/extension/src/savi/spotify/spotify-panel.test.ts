@@ -2,11 +2,14 @@
 import { autoFixture, settle, sent, send, id } from './spotify-panel.testFixtures';
 import { SpotifyPanel } from './spotify-panel';
 
-it('pads only the playback of a timed line, including its last syllable', async () => {
+it.each([
+    { suffix: '', deadline: 3.2 },
+    { suffix: '\n\n00:00:03.070 --> 00:00:05.000\n次', deadline: 3.07 },
+])('pads timed replay only up to $deadline seconds', async ({ suffix, deadline }) => {
     const f = await autoFixture({ autoCapture: false });
     f.media.play = jest.fn().mockResolvedValue(undefined);
     f.media.pause = jest.fn();
-    f.root.querySelector('textarea')!.value = '00:00:01.000 --> 00:00:03.000\n最初';
+    f.root.querySelector('textarea')!.value = '00:00:01.000 --> 00:00:03.000\n最初' + suffix;
     const click = (text: string) =>
         Array.from(f.root.querySelectorAll('button'))
             .find((button) => button.textContent === text)!
@@ -20,11 +23,11 @@ it('pads only the playback of a timed line, including its last syllable', async 
     await settle();
     expect(f.media.currentTime).toBeCloseTo(0.65);
     document.querySelector('[data-testid="playback-position"]')!.textContent = '0:03';
-    f.media.currentTime = 3.1;
+    f.media.currentTime = deadline - 0.01;
     jest.advanceTimersByTime(250);
     await settle();
     expect(f.media.pause).not.toHaveBeenCalled();
-    f.media.currentTime = 3.25;
+    f.media.currentTime = deadline;
     jest.advanceTimersByTime(250);
     await settle();
     expect(f.media.pause).toHaveBeenCalledTimes(1);

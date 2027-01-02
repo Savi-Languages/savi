@@ -1,5 +1,6 @@
-import { sentenceEndPaddingMs, sentenceStart, sentenceWindow } from '@savi/shared/sentence-playback';
+import { sentenceEndPaddingMs, sentenceStart } from '@savi/shared/sentence-playback';
 import { SubtitleModel } from './model';
+import { subtitleEnd } from './subtitle-playback';
 
 function sameCue(first: SubtitleModel, second: SubtitleModel) {
     return first.start === second.start && first.end === second.end && first.track === second.track;
@@ -32,11 +33,13 @@ export default class AutoPauseContext {
 
         let next: SubtitleModel | undefined;
         let nextEnd = Infinity;
-        for (const cue of subtitlesIn(Math.max(0, previous - sentenceEndPaddingMs - 1), now)) {
+        const from = Math.max(0, previous - sentenceEndPaddingMs - 1);
+        const nearby = subtitlesIn(from, now + sentenceEndPaddingMs);
+        for (const cue of nearby) {
             if (this.repeatCue && !sameCue(cue, this.repeatCue)) continue;
             if (cue.end <= (this.seekOrigin ?? 0)) continue;
 
-            const { endMs } = sentenceWindow(cue.start, cue.end, duration);
+            const endMs = subtitleEnd(cue, duration, nearby);
             if (endMs > previous && endMs <= now && endMs < nextEnd) {
                 next = cue;
                 nextEnd = endMs;

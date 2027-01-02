@@ -23,13 +23,36 @@ it('uses the source clock for the tail and catches short adjacent cues', () => {
     const { sample, stop } = observer(first, next);
     sample(950);
     sample(950);
-    sample(1199);
+    sample(999);
     expect(stop).not.toHaveBeenCalled();
-    sample(1200);
-    sample(1200);
+    sample(1000);
+    sample(1000);
+    sample(1339);
     expect(stop.mock.calls).toEqual([[first]]);
     sample(1340);
     expect(stop.mock.calls).toEqual([[first], [next]]);
+});
+
+it('keeps only the available gap when repeating across tracks', () => {
+    const line = cue(100, 1000);
+    const translation = { ...cue(1010, 2500), track: 1 };
+    const { context, sample, stop } = observer(line, translation, cue(1070, 2200));
+    context.seekTo(context.repeatStart(line));
+    sample(1069);
+    expect(stop).not.toHaveBeenCalled();
+    sample(1070);
+    sample(1200);
+    expect(stop.mock.calls).toEqual([[line]]);
+});
+
+it('keeps the whole original line when the next subtitle overlaps', () => {
+    const line = cue(100, 1000);
+    const { sample, stop } = observer(line, cue(940, 1900));
+    sample(900);
+    sample(999);
+    expect(stop).not.toHaveBeenCalled();
+    sample(1000);
+    expect(stop.mock.calls).toEqual([[line]]);
 });
 
 it('detects the padded end when clock samples miss the nominal cue end', () => {

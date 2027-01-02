@@ -1,4 +1,5 @@
-import { sentenceWindow } from '@savi/shared/sentence-playback';
+import { sentenceEndPaddingMs } from '@savi/shared/sentence-playback';
+import { subtitleEnd } from '../../lib/subtitle-playback';
 import { lineElement, SUBTITLE_CONTAINER } from '../lookup/hover-dict';
 
 interface Cue {
@@ -34,6 +35,7 @@ const cueText = (cue: Cue) => {
 export class SaviHoverPause {
     private bound = false;
     private cue?: Cue;
+    private deadline = 0;
     private timer?: ReturnType<typeof setTimeout>;
     private ownsPause = false;
     private acknowledgementTimer?: ReturnType<typeof setTimeout>;
@@ -87,17 +89,19 @@ export class SaviHoverPause {
         const text = textOf(line);
         const track = Number(line.closest('[data-track]')?.getAttribute('data-track') ?? 0);
         let matchingTail: Cue | undefined;
-        for (const cue of this.sources.subtitles()) {
+        const cues = this.sources.subtitles();
+        for (const cue of cues) {
             if ((cue.track ?? 0) !== track || cue.start > now) continue;
-            if (cue.end <= now && this.pauseAt(cue) <= now) continue;
+            if (cue.end + sentenceEndPaddingMs <= now) continue;
+            if (cue.end <= now && this.pauseAt(cue, cues) <= now) continue;
             if (cueText(cue) !== text) continue;
             if (now < cue.end) return cue;
             matchingTail = cue;
         }
         return matchingTail;
     }
-    private pauseAt(cue: Cue) {
-        return sentenceWindow(cue.start, cue.end, this.sources.video.duration * 1000).endMs;
+    private pauseAt(cue: Cue, cues = this.sources.subtitles()) {
+        return subtitleEnd(cue, this.sources.video.duration * 1000, cues);
     }
     private release() {
         clearTimeout(this.timer);
@@ -166,6 +170,7 @@ export class SaviHoverPause {
             this.cancel();
             if (!video.paused && !video.seeking) {
                 this.cue = cue;
+                this.deadline = this.pauseAt(cue);
                 this.tick();
             }
             return;
@@ -188,7 +193,7 @@ export class SaviHoverPause {
             this.cancel();
             return;
         }
-        const remaining = this.pauseAt(cue) - video.currentTime * 1000;
+        const remaining = this.deadline - video.currentTime * 1000;
         // Check the media clock, not elapsed wall time: buffering and rate changes
         // must not shorten the tail.
         if (remaining <= 0) {
