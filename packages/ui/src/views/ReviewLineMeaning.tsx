@@ -3,15 +3,17 @@ import { api } from "../lib/instances";
 import { matchesLanguage } from "../lib/languageTag";
 import LoadingLabel from "./LoadingLabel";
 
-export default function ReviewLineMeaning({
-  lang,
-  line,
-  context,
-}: {
+interface LineProps {
   lang: string;
   line: string;
   context?: string[];
-}) {
+}
+
+export default function ReviewLineMeaning(props: LineProps) {
+  return useLineMeaning(props);
+}
+
+export function useLineMeaning({ lang, line, context }: LineProps) {
   const [attempt, retry] = useState(0);
   const [result, setResult] = useState<string | null>();
   const dialogue = context?.includes(line)

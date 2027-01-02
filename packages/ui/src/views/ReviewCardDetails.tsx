@@ -1,3 +1,4 @@
+import type { EpisodeAudio } from "./review/useWatchingReviewPlayback";
 import { EpisodeCardDetails } from "./review/EpisodeCardDetails";
 import type { ReadingStudyCache } from "../lib/readingStudyCache";
 import LoadingLabel from "./LoadingLabel";
@@ -5,7 +6,7 @@ import ReviewPromptEditor from "./ReviewPromptEditor";
 import { matchesLanguage } from "../lib/languageTag";
 import OfflineKanjiDetails from "./OfflineKanjiDetails";
 import ReviewLoadingIndicator from "./ReviewLoadingIndicator";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { useCardSections } from "./review/useCardSections";
 import {
   cardSections,
@@ -25,6 +26,9 @@ export default function ReviewCardDetails({
   display,
   kanjiFirst = false,
   episodeCard = false,
+  episodeAudio,
+  sentenceMeaning,
+  renderPassage,
   insideSheet = false,
   onDisplayChange,
   onStudyNotes,
@@ -35,13 +39,15 @@ export default function ReviewCardDetails({
   display: CardDisplay;
   kanjiFirst?: boolean;
   episodeCard?: boolean;
+  episodeAudio?: EpisodeAudio;
+  sentenceMeaning?: ReactNode;
+  renderPassage?: (gloss?: string) => ReactNode;
   insideSheet?: boolean;
   onDisplayChange?: (value: CardDisplay) => void;
   onStudyNotes?: (text: string) => void;
   studyCache?: ReadingStudyCache;
   studyContext?: string;
 }) {
-  const [detailId, showDetail] = useState<string | null>(null);
   const screenshot = useCardScreenshot(item.id, display.screenshot);
   const [editing, setEditing] = useState(false);
   const {
@@ -77,14 +83,14 @@ export default function ReviewCardDetails({
     ) : (
       <ReviewLoadingIndicator label={"Loading AI examples and explanation…"} />
     ));
-  if (chatFallback && !card)
+  if (chatFallback && !card && !episodeCard)
     return (
       <div className="space-y-4 border-t border-border pt-4">
         <ExplanationDisclosure>{passageDetails}</ExplanationDisclosure>
         {display.kanji && <OfflineKanjiDetails term={item.focus} />}
       </div>
     );
-  if (error && !chatFallback)
+  if (error && !chatFallback && !episodeCard)
     return (
       <>
         {display.kanji && matchesLanguage(item.lang, "ja") && (
@@ -98,17 +104,46 @@ export default function ReviewCardDetails({
         </div>
       </>
     );
-  if (!card)
+  if (!card && !episodeCard)
     return (
       <ReviewLoadingIndicator
         label={"Loading saved card and dictionary details…"}
       />
     );
+  const savedMeaning = episodeCard && display.meaning && item.meaning && (
+    <section
+      key="meaning"
+      data-card-section="meaning"
+      aria-label={cardSections.meaning}
+    >
+      <p>{item.meaning}</p>
+    </section>
+  );
+  const saved = item.meaning?.trim();
+  const selectedSense =
+    !!saved &&
+    sections.meaning?.some((el) =>
+      Array.from(el.querySelectorAll(".gloss")).some(
+        (node) => node.textContent?.trim() === saved,
+      ),
+    );
+  const passage = renderPassage?.(
+    display.meaning && saved && !selectedSense && sections.meaning?.length
+      ? item.meaning
+      : undefined,
+  );
   const visibleSections = (Object.keys(cardSections) as CardSection[]).filter(
     (k) => display[k] || (k === "meaning" && !item.meaning && !onStudyNotes),
   );
   const renderSection = (key: CardSection) => {
     if (chatFallback && (key === "examples" || key === "context")) return null;
+    if (!card) {
+      if (key === "meaning") return savedMeaning;
+      if (key === "kanji" && error && matchesLanguage(item.lang, "ja"))
+        return <OfflineKanjiDetails key={key} term={item.focus} />;
+      return null;
+    }
+    if (key === "meaning" && !sections.meaning?.length) return savedMeaning;
     return (
       <ReviewSection
         key={key}
@@ -125,7 +160,18 @@ export default function ReviewCardDetails({
     : ["reading", "meaning", "kanji"];
   const reading = sections.reading?.[0]?.textContent?.trim();
   const useFollowUp = episodeCard || insideSheet;
-  const extraDetails = (
+  const extraDetails = !card ? (
+    passageDetails ||
+    (error ? (
+      <p role="status">
+        {error} {retryButton}
+      </p>
+    ) : (
+      <ReviewLoadingIndicator
+        label={"Loading saved card and dictionary details…"}
+      />
+    ))
+  ) : (
     <div className="space-y-4">
       {passageDetails}
       {!chatFallback && display.context && !onStudyNotes && !useFollowUp && (
@@ -180,28 +226,44 @@ export default function ReviewCardDetails({
         .map(renderSection)}
     </div>
   );
-  return (
-    <div
-      data-episode-details={episodeCard || undefined}
-      className="space-y-4 border-t border-border pt-4"
-    >
-      {inline.filter((key) => visibleSections.includes(key)).map(renderSection)}
-      {kanjiFirst ? (
-        <ExplanationDisclosure>{extraDetails}</ExplanationDisclosure>
-      ) : episodeCard ? (
+  if (episodeCard) {
+    const meaning =
+      visibleSections.includes("meaning") && renderSection("meaning");
+    const kanji = display.kanji && renderSection("kanji");
+    return (
+      <div data-episode-details="">
+        {display.reading && renderSection("reading")}
+        {selectedSense ? savedMeaning : meaning}
+        {passage}
         <EpisodeCardDetails
+          key={JSON.stringify([
+            item.episodeId,
+            item.id,
+            item.lang,
+            item.focus,
+            item.lineText,
+          ])}
           item={item}
+          audio={episodeAudio}
+          translation={sentenceMeaning}
           reading={reading}
           display={display}
           onDisplayChange={onDisplayChange}
-          open={detailId === item.id}
-          onOpen={() => showDetail(item.id)}
-          onClose={() => showDetail(null)}
-          pitch={display.pitch && renderSection("pitch")}
         >
+          {meaning}
+          {display.pitch && renderSection("pitch")}
           {extraDetails}
+          {kanji}
         </EpisodeCardDetails>
-      ) : insideSheet ? (
+        {kanji}
+        {!card && extraDetails}
+      </div>
+    );
+  }
+  return (
+    <div className="space-y-4 border-t border-border pt-4">
+      {inline.filter((key) => visibleSections.includes(key)).map(renderSection)}
+      {insideSheet && !kanjiFirst ? (
         extraDetails
       ) : (
         <ExplanationDisclosure key={item.id}>

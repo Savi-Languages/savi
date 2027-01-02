@@ -1,18 +1,17 @@
-import { frontAudioEnabled, saveCardDisplay } from "../../lib/reviewCard";
+import { StudyShore } from "./StudyShore";
+import { frontAudioEnabled } from "../../lib/reviewCard";
 import { speechAvailable } from "../../lib/speech";
-import ReviewLineMeaning from "../ReviewLineMeaning";
+import EpisodeAnswer from "./EpisodeAnswer";
 import { formatDuration } from "../../lib/format";
 import LoadingLabel from "../LoadingLabel";
 import { reviewSourceLink, hasReviewTiming } from "../../lib/spotifySource";
-import ReviewSentence from "../ReviewSentence";
 import { savedTargets, fetchSavedTargets } from "../../lib/watchTargets";
 import ReviewTargetPicker from "../ReviewTargetPicker";
-import ReviewCardDetails from "../ReviewCardDetails";
 import Icon from "../Icon";
 import { queue } from "../../lib/instances";
 import { type WatchReviewItem } from "../../lib/watchReview";
 import type { RefObject } from "react";
-import type { WatchingAudioState } from "./useWatchingReviewPlayback";
+import type { EpisodeAudio } from "./useWatchingReviewPlayback";
 import type { WatchingTranslation } from "./useWatchingReviewSession";
 import type { CardDisplay } from "../../lib/reviewCard";
 
@@ -36,12 +35,7 @@ interface WatchingReviewCardProps {
     translation: WatchingTranslation;
     reveal(): Promise<void>;
   };
-  audio: {
-    audioState: WatchingAudioState;
-    audioMessage: string;
-    speaking: RefObject<boolean>;
-    play(): Promise<void>;
-  };
+  audio: EpisodeAudio;
   cardDisplay: CardDisplay;
   setCardDisplay(value: CardDisplay): void;
   skip(): void;
@@ -78,13 +72,18 @@ export function WatchingReviewCard({
         "flex min-w-0 scroll-mt-4 flex-col gap-4 p-4 outline-none " + "sm:p-6"
       }
     >
-      <div className="due-face">
+      <div className={revealed ? "due-face" : "due-face study-prompt"}>
         <div className="review-front flex flex-col gap-2">
           {!revealed && item.focus && item.learningKind !== "listening" && (
             <p className="due-prompt">What does this mean?</p>
           )}
           <div className="due-word flex flex-wrap items-center gap-2">
             <h2
+              lang={
+                (item.learningKind === "listening" && !revealed) || !item.focus
+                  ? undefined
+                  : item.lang
+              }
               data-phrase={!item.focus || item.focus.length > 6 || undefined}
               className="min-w-0 break-words text-2xl font-semibold"
             >
@@ -92,16 +91,6 @@ export function WatchingReviewCard({
                 ? "What did you hear?"
                 : item.focus || "What does this line mean?"}
             </h2>
-            {!revealed && (
-              <button
-                className="ml-auto min-h-11 text-sm text-accent"
-                disabled={busy}
-                aria-busy={markingKnown || undefined}
-                onClick={() => void rate("already_known")}
-              >
-                {knownLabel}
-              </button>
-            )}
           </div>
           {!revealed &&
             item.learningKind !== "listening" &&
@@ -130,7 +119,7 @@ export function WatchingReviewCard({
                 </p>
               )}
               <button
-                className={`${primaryButton} w-full sm:w-fit`}
+                className="study-replay"
                 disabled={audioState === "loading"}
                 onClick={() => void play()}
                 aria-keyshortcuts="s"
@@ -175,6 +164,7 @@ export function WatchingReviewCard({
               </button>
             </div>
           )}
+        {!revealed && <StudyShore />}
       </div>
       {item.textTiming === "untimed" && reviewSourceLink(item) && (
         <p className="text-sm text-muted">
@@ -191,92 +181,46 @@ export function WatchingReviewCard({
           {reviewSourceLink(item)!.label}
         </a>
       )}
+      {revealed && (
+        <EpisodeAnswer
+          key={"answer:" + item.id}
+          item={item}
+          display={cardDisplay}
+          audio={audio}
+          change={setCardDisplay}
+          translation={translation}
+          retry={() => void reveal()}
+        />
+      )}
       {audioMessage && (
-        <p role="status" className="text-sm text-muted">
+        <p role="status" className="text-center text-sm text-muted">
           {audioMessage}
         </p>
       )}
 
-      {revealed && (
-        <ReviewCardDetails
-          item={item}
-          display={cardDisplay}
-          onDisplayChange={(value) => {
-            setCardDisplay(value);
-            saveCardDisplay(value);
-          }}
-          episodeCard
-        />
-      )}
-      {!revealed ? (
-        <div className={"flex flex-col gap-3 border-t border-border pt-4"}>
-          <button
-            className={`${secondaryButton} due-reveal w-full`}
-            disabled={busy}
-            onClick={() => void reveal()}
-          >
-            Show answer
-          </button>
-        </div>
-      ) : (
-        <div className={"flex flex-col gap-4 border-t border-border pt-4"}>
-          <div className="rounded-xl bg-surface-2 p-3 sm:p-4">
-            <ReviewSentence
-              key={item.id}
-              text={item.lineText}
-              lang={item.lang}
-            />
-            {item.meaning ? (
-              <p className="mt-3 leading-relaxed text-muted">{item.meaning}</p>
-            ) : translation?.status === "ready" ? (
-              <div className="mt-3">
-                <p>{translation.text}</p>
-                <small className="text-muted">Machine translation</small>
-              </div>
-            ) : translation?.status === "loading" ? (
-              <p className="mt-3" role="status">
-                <LoadingLabel>Translating…</LoadingLabel>
-              </p>
-            ) : translation?.status === "error" ? (
-              <p className="mt-3" role="status">
-                Translation unavailable.{" "}
-                <button className="linklike" onClick={() => void reveal()}>
-                  Retry translation
-                </button>
-              </p>
-            ) : null}
-          </div>
-          {item.focus &&
-            item.lineText.trim() &&
-            item.lineText !== item.focus && (
-              <ReviewLineMeaning
-                lang={item.lang}
-                line={item.lineText}
-                context={item.context}
-              />
-            )}
-        </div>
-      )}
-
-      <button
-        className={
-          "self-end py-2 text-sm text-muted hover:text-text " +
-          "disabled:opacity-50"
-        }
-        disabled={busy}
-        onClick={skip}
-      >
-        Skip for now
-      </button>
-      {revealed && (
+      <div className="study-shortcuts">
         <button
-          className="ml-auto min-h-11 text-sm text-accent"
+          className="study-known"
           disabled={busy}
           aria-busy={markingKnown || undefined}
           onClick={() => void rate("already_known")}
         >
           {knownLabel}
         </button>
+        <button type="button" disabled={busy} onClick={skip}>
+          Skip for now
+        </button>
+      </div>
+      {!revealed && (
+        <div className="study-reveal">
+          <button
+            className="due-reveal"
+            disabled={busy}
+            onClick={() => void reveal()}
+          >
+            Show answer
+          </button>
+        </div>
       )}
       {revealed && (
         <ReviewTargetPicker

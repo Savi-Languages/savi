@@ -1,82 +1,108 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import type { CardDisplay } from "../../lib/reviewCard";
 import type { WatchReviewItem } from "../../lib/watchReview";
-import { speak } from "../../lib/speech";
-import Icon from "../Icon";
+import type { EpisodeAudio } from "./useWatchingReviewPlayback";
 import ReviewDetailsSheet from "../ReviewDetailsSheet";
+import Icon from "../Icon";
 import SubtitleContext from "../SubtitleContext";
+import LoadingLabel from "../LoadingLabel";
 
 export function EpisodeCardDetails({
   item,
-  reading,
   display,
   onDisplayChange,
-  open,
-  onOpen,
-  onClose,
-  pitch,
+  audio,
+  reading,
+  translation,
   children,
 }: {
   item: WatchReviewItem;
-  reading?: string;
   display: CardDisplay;
   onDisplayChange?: (value: CardDisplay) => void;
-  open: boolean;
-  onOpen: () => void;
-  onClose: () => void;
-  pitch: ReactNode;
+  audio?: EpisodeAudio;
+  reading?: string;
+  translation?: ReactNode;
   children: ReactNode;
 }) {
+  const [open, show] = useState(false);
+  const loading = audio?.audioState === "loading";
+  const playing = audio?.audioState === "playing";
+  const paused = audio?.audioState === "paused";
   return (
     <>
       <button
+        type="button"
         className="episode-detail-trigger"
         aria-haspopup="dialog"
-        onClick={onOpen}
+        onClick={() => show(true)}
       >
-        Card details
+        <Icon name="book" size={18} /> Card details
       </button>
       <ReviewDetailsSheet
-        key={JSON.stringify([
-          item.episodeId,
-          item.id,
-          item.lang,
-          item.focus,
-          item.lineText,
-        ])}
         open={open}
         episode
         display={display}
         onDisplayChange={onDisplayChange}
-        close={onClose}
+        close={() => show(false)}
         lang={item.lang}
         word={item.focus}
         reading={reading}
         source={item.episodeTitle || item.show}
         sentence={item.lineText}
         meaning={item.meaning ?? ""}
+        pronunciation={
+          audio && (
+            <button
+              type="button"
+              aria-label="Play word"
+              onClick={() => audio.playWord(reading || item.focus)}
+            >
+              <Icon name="volume" size={19} />
+            </button>
+          )
+        }
       >
         <div className="review-followup episode-detail-content">
-          <div className="recall-word">
-            <strong lang={item.lang}>{item.focus}</strong>
-            {display.reading && reading && (
-              <span lang={item.lang}>{reading}</span>
-            )}
-            <button
-              aria-label="Play word"
-              onClick={() => speak(reading || item.focus, item.lang)}
-            >
-              <Icon name="volume" size={18} />
-            </button>
-          </div>
-          {item.meaning && <p>{item.meaning}</p>}
-          {pitch}
-          <h3>{item.episodeTitle}</h3>
-          <SubtitleContext
-            line={item.lineText}
-            lang={item.lang}
-            focus={item.focus}
-          />
+          <h3 className="study-source">
+            {item.episodeTitle?.startsWith(item.show)
+              ? item.episodeTitle
+              : [item.show, item.episodeTitle].filter(Boolean).join(" · ")}
+          </h3>
+          {item.lineText && (
+            <SubtitleContext
+              line={item.lineText}
+              lang={item.lang}
+              focus={item.focus}
+              translation={translation}
+              audio={
+                audio && (
+                  <button
+                    type="button"
+                    disabled={loading}
+                    aria-label={
+                      loading
+                        ? "Loading sentence"
+                        : playing
+                          ? audio.speaking.current
+                            ? "Stop sentence"
+                            : "Pause sentence"
+                          : paused
+                            ? "Resume sentence"
+                            : "Play sentence"
+                    }
+                    onClick={() => void audio.play()}
+                  >
+                    {loading ? (
+                      <LoadingLabel>{null}</LoadingLabel>
+                    ) : (
+                      <Icon name={playing ? "pause" : "volume"} size={18} />
+                    )}
+                  </button>
+                )
+              }
+            />
+          )}
+          {audio?.audioMessage && <p role="status">{audio.audioMessage}</p>}
           {children}
         </div>
       </ReviewDetailsSheet>

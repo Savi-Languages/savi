@@ -7,6 +7,10 @@ export function playerLines(
   passages = false,
 ) {
   const { line, flashcardLibrary, flashcardCue } = fixture;
+  if (fixture.winterCard)
+    return [
+      { index: 0, startMs: 0, endMs: 15000, sourceStartMs: 852000, text: line },
+    ];
   if (passages)
     return [
       {

@@ -100,6 +100,11 @@ export function serveReviewSettings(
     body.text !== "本当ですか？"
   ) {
     document.body.dataset.sentenceTranslation = JSON.stringify(body);
+    if (fixture.winterCard && body.text === fixture.line)
+      return respond({
+        text: "Winter mornings are cold, so they're a little tough.",
+        provider: "fixture",
+      });
     return respond({ text: "Full sentence in context.", provider: "fixture" });
   }
   if (path === "/v2/ai/translate" && translationCase)

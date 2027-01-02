@@ -16,6 +16,52 @@ export function serveReviewStudy(
     spotifyQa,
   } = fixture;
   const { path, body, init } = request;
+  if (fixture.winterCard) {
+    if (path.endsWith("/screenshot")) return respond({});
+    if (path === "/v2/tokenize")
+      return respond({
+        tokens: [
+          "冬",
+          "の",
+          "朝",
+          "は",
+          "寒い",
+          "ので、",
+          "少し",
+          "辛い",
+          "です。",
+        ].map((text) => ({ text, lemma: text })),
+      });
+    if (path === "/v2/review/card")
+      return respond({
+        source: "savi",
+        media: {},
+        enriched: false,
+        html:
+          '<div class="reading">さむい</div>' +
+          '<div class="section"><div class="section-title">Meanings</div>' +
+          '<div class="sense"><span class="pos">adj-i</span>' +
+          '<span class="gloss">cold (e.g. weather)</span></div>' +
+          '<div class="sense"><span class="pos">adj-i</span>' +
+          '<span class="gloss">uninteresting (e.g. a joke)</span>' +
+          "</div></div>" +
+          '<div class="section"><div class="section-title">Kanji</div>' +
+          '<div class="kanji-block"><span class="kanji-char">寒</span>' +
+          '<span class="kanji-meaning">cold</span>' +
+          '<div class="kanji-reading-row">' +
+          '<span class="kanji-reading-label">音</span>' +
+          '<span class="kanji-reading-chip">カン</span></div>' +
+          '<div class="kanji-reading-row">' +
+          '<span class="kanji-reading-label">訓</span>' +
+          '<span class="kanji-reading-chip">さむ.い</span></div>' +
+          '<div class="kanji-examples">例 寒さ（さむさ）、寒波（かんぱ）</div>' +
+          "</div></div>" +
+          '<div class="section"><div class="section-title">読み方</div>' +
+          '<div class="furigana"><ruby>冬<rt>ふゆ</rt></ruby>の朝は' +
+          "<ruby>寒<rt>さむ</rt></ruby>いので、少し" +
+          "<ruby>辛<rt>つら</rt></ruby>いです。</div></div>",
+      });
+  }
   if (path.endsWith("/screenshot")) return respond({ dataUrl: shot });
   if (path === "/v2/review/card")
     return (async () => {

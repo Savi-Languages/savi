@@ -286,11 +286,12 @@ export function useWatchingReviewSession(
       reviewCard.current?.focus({ preventScroll: true });
     }
   }, [item?.id, session === null]);
-  const play = useWatchingReviewPlayback({
+  const audio = useWatchingReviewPlayback({
     item,
     session,
     revealed,
     audioState,
+    audioMessage,
     speaking,
     playGeneration,
     setAudioState,
@@ -386,7 +387,7 @@ export function useWatchingReviewSession(
   async function reveal() {
     if (!item) return;
     const generation = requestGeneration.current;
-    if (!revealed && playAfterReveal()) void play(true, true);
+    if (!revealed && playAfterReveal()) void audio.play(true, true);
     setRevealed(true);
     // Selected extra targets receive their definition from the rich card.
     // Do not block ratings on a redundant whole-sentence translation.
@@ -460,10 +461,7 @@ export function useWatchingReviewSession(
       translation,
       reveal,
       knownPending,
-      audioState,
-      play,
-      speaking,
-      audioMessage,
+      audio,
       finishItem,
       addSelectedTargets,
     },

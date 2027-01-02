@@ -28,9 +28,11 @@ async function request(path: string, body?: unknown) {
 export default function ReviewSentence({
   text,
   lang,
+  focus,
 }: {
   text: string;
   lang: string;
+  focus?: string;
 }) {
   const [tokens, setTokens] = useState<Token[]>([]);
   const [active, setActive] = useState<number | null>(null);
@@ -119,6 +121,11 @@ export default function ReviewSentence({
                   key={index}
                   type="button"
                   aria-label={`Look up ${t.text}`}
+                  data-focus={
+                    !!focus && (t.lemma === focus || t.text === focus)
+                      ? true
+                      : undefined
+                  }
                   aria-expanded={active === index}
                   aria-controls={active === index ? panelId : undefined}
                   className={

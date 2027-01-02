@@ -1,0 +1,101 @@
+.study-prompt {
+  display: flex;
+  position: relative;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  isolation: isolate;
+  gap: 18px;
+  text-align: center;
+  border-radius: 26px;
+  color: var(--coast-ink);
+  background: linear-gradient(155deg, var(--coast-soft), var(--coast-wash));
+  padding: clamp(26px, 6vh, 48px) clamp(15px, 4vw, 28px) clamp(46px, 9vh, 84px);
+  overflow-wrap: anywhere;
+}
+.study-shore {
+  width: 100%;
+  height: clamp(36px, 7vh, 62px);
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  color: var(--coast-focus);
+  border-radius: 0 0 26px 26px;
+  z-index: -1;
+}
+.study-prompt .due-prompt {
+  display: block;
+  color: var(--coast-muted);
+  font:
+    550 15px/1.42 DM,
+    system-ui,
+    sans-serif;
+  letter-spacing: -0.012em;
+  text-transform: none;
+}
+.study-prompt :is(.review-front, .due-word) {
+  max-width: 100%;
+  min-width: 0;
+}
+.study-prompt .due-word h2 {
+  margin: 0;
+  font:
+    635 clamp(44px, 14vw, 78px)/1.32 "Yu Mincho",
+    "Hiragino Mincho ProN",
+    serif;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+  letter-spacing: 0.01em;
+}
+.study-prompt .due-word h2:not([lang="ja"]) {
+  font:
+    650 clamp(27px, 7vw, 40px)/1.27 DM,
+    system-ui,
+    sans-serif;
+  letter-spacing: -0.025em;
+}
+.study-prompt .due-word h2[data-phrase] {
+  font-size: clamp(25px, 7vw, 40px);
+  line-height: 1.5;
+}
+.study-prompt .due-audio button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 46px;
+  border-radius: 25px;
+  padding: 9px 17px;
+  color: var(--coast-focus);
+  font:
+    620 15px/1.3 DM,
+    system-ui,
+    sans-serif;
+  background: var(--coast-canvas);
+}
+.study-prompt .review-front {
+  gap: 16px;
+}
+@media (max-height: 600px) {
+  .study-prompt {
+    gap: 10px;
+    padding: 20px 16px 36px;
+  }
+  .study-prompt .due-word h2 {
+    font-size: 42px;
+  }
+  .study-shore {
+    height: 34px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .study-shore {
+    animation: shore-in 0.48s ease-out;
+  }
+  @keyframes shore-in {
+    from {
+      opacity: 0;
+      transform: scaleY(0.8);
+    }
+  }
+}
