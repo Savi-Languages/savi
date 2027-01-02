@@ -35,14 +35,14 @@ const ep: DriveEpisode = {
   episodeId: "qa-download-original",
   title: "Original downloaded recording",
   lang: "en",
-  lineCount: 1,
+  lineCount: 2,
   durationMs: 30000,
   show: null,
   showId: null,
   audioFileId: "qa-download-audio",
   sidecarFileId: "qa-download-sidecar",
   audioRevision: "4d0b063978467c79dde6d19f61e5f07d",
-  sidecarRevision: "ccacd183c88decacc1ca23ab413fc7c0",
+  sidecarRevision: "f3e5beca5647afb1485588dca6f09371",
   subtitlesFileId: null,
   recapFileId: "qa-download-recap",
   recapRevision: "4d0b063978467c79dde6d19f61e5f07d",
@@ -122,7 +122,7 @@ drive.setFetchFn(async (input, init) => {
           saviTitle: ep.title,
           saviLang: "en",
           saviDurationMs: "30000",
-          saviLineCount: "1",
+          saviLineCount: String(ep.lineCount),
           saviType: kind,
         },
       }))
@@ -311,7 +311,8 @@ function App() {
             )
               throw Error("Saved file verification");
             const sidecar = await mobileSidecar(driveLibraryEpisode(ep));
-            if (sidecar.lines.length !== 1) throw Error("Transcript missing");
+            if (sidecar.lines.length !== ep.lineCount)
+              throw Error("Transcript missing");
             if (!connected) {
               const { episodes } = await immersionLibrary();
               const link = await episodeByDriveFile(ep.audioFileId);
