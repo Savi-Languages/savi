@@ -161,7 +161,6 @@ export default function DriveSyncSection({
         <PreferenceSwitch
           className="settings-toggle drive-switch"
           inputId="drive-sync-toggle"
-          role="checkbox"
           checked={settings.enabled}
           disabled={busy !== null || vaultUnknown || !connected}
           onChange={onToggle}
@@ -326,7 +325,6 @@ export default function DriveSyncSection({
                     </SheetAction>
                     <PreferenceSwitch
                       className="settings-toggle coast-vault-pause"
-                      role="checkbox"
                       checked={!settings.enabled}
                       disabled={busy !== null}
                       onChange={(paused) => onToggle(!paused)}

@@ -34,8 +34,6 @@ export function EpisodeSummary({
     remaining
       ? formatDuration(remaining) + " left"
       : formatDuration(episode.durationMs),
-    language,
-    episode.source === "drive" && "Drive",
   ].filter(Boolean);
   return (
     <>
@@ -60,7 +58,16 @@ export function EpisodeSummary({
           {subtitle || number || title}
           {number && <span className="sr-only"> {title}</span>}
         </span>
-        <span className="episode-meta">{meta.join(" · ")}</span>
+        <span className="episode-meta">
+          {meta.join(" · ")}
+          {language && (
+            <>
+              {" · "}
+              <span lang={episode.lang ?? undefined}>{language}</span>
+            </>
+          )}
+          {episode.source === "drive" && " · Drive"}
+        </span>
         {opening ? (
           <LoadingLabel>Opening…</LoadingLabel>
         ) : remaining ? (
